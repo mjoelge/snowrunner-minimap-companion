@@ -1,0 +1,103 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            exe: SnowrunnerMinimapCompanion.exe
+          - os: ubuntu-22.04          # older glibc, so the build runs on most current distributions
+            platform: linux
+            exe: SnowrunnerMinimapCompanion
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "bridge[dev]" pyinstaller
+      - name: Tests
+        working-directory: bridge
+        run: python -m pytest -q
+      - name: Build
+        run: |
+          New-Item -ItemType Directory -Force build/client | Out-Null
+          Copy-Item client/index.html, client/app.js, client/style.css build/client/
+          Copy-Item -Recurse client/fonts build/client/fonts
+          python -m PyInstaller --noconfirm --onedir --console --name SnowrunnerMinimapCompanion `
+            --paths bridge --add-data "build/client:client" `
+            --collect-submodules uvicorn --collect-submodules trailnav --hidden-import websockets `
+            packaging/windows/companion.py
+          $out = "dist/SnowrunnerMinimapCompanion"
+          if ("${{ matrix.platform }}" -eq "windows") {
+            Copy-Item "packaging/windows/Start with phone access.bat" $out/
+          } else {
+            Copy-Item packaging/linux/start-with-phone-access.sh $out/
+            chmod +x $out/start-with-phone-access.sh $out/SnowrunnerMinimapCompanion
+          }
+          Copy-Item README.md, THIRD_PARTY_NOTICES.md $out/
+      - name: Smoke test (demo feed, no game needed)
+        run: |
+          $p = Start-Process "dist/SnowrunnerMinimapCompanion/${{ matrix.exe }}" `
+            -ArgumentList "--provider","mock","--port","8799","--no-browser" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try {
+              $h = Invoke-RestMethod http://127.0.0.1:8799/api/v1/health
+              $page = Invoke-WebRequest http://127.0.0.1:8799/ -UseBasicParsing
+              $ok = $page.Content -match "app.js"
+            } catch {}
+          }
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok) { throw "packaged app did not serve the map page" }
+      - name: Archive
+        run: |
+          if ("${{ matrix.platform }}" -eq "windows") {
+            Compress-Archive -Path dist/SnowrunnerMinimapCompanion -DestinationPath SnowrunnerMinimapCompanion-windows.zip
+          } else {
+            tar -czf SnowrunnerMinimapCompanion-linux.tar.gz -C dist SnowrunnerMinimapCompanion
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SnowrunnerMinimapCompanion-${{ matrix.platform }}
+          path: SnowrunnerMinimapCompanion-${{ matrix.platform }}.*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "${{ github.ref_name }}" > /dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" SnowrunnerMinimapCompanion-* --clobber
+          else
+            gh release create "${{ github.ref_name }}" SnowrunnerMinimapCompanion-* --prerelease \
+              --title "Snowrunner Minimap Companion ${{ github.ref_name }} (preview)" \
+              --notes "Work-in-progress preview builds for Windows and Linux. Unzip/untar, run SnowrunnerMinimapCompanion, then start SnowRunner. macOS is not supported yet."
+          fi

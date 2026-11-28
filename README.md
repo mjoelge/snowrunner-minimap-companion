@@ -15,20 +15,29 @@ What it shows:
 - tasks, contracts and contests with their texts, progress and rewards; "Start" one to get guidance to it
 - your own waypoint route (kept on the device), and optionally the route placed on the in-game map
 
-## Install on Windows
-1. Download `SnowrunnerMinimapCompanion-windows.zip` from the latest
-   [release](../../releases) and unzip it anywhere.
-2. Start `SnowrunnerMinimapCompanion.exe`. A console window opens (close it to stop the app) and the map opens
-   in your browser at http://127.0.0.1:8765/.
-3. Start SnowRunner and drive: the map follows your truck. The first time you open a map, the app needs a little
-   while to prepare it from your game files.
+## Install
+Download the build for your system from the latest [release](../../releases), unpack it anywhere and start it.
+A console window opens (close it to stop the app) and the map opens in your browser at http://127.0.0.1:8765/.
+Then start SnowRunner and drive: the map follows your truck. The first time you open a map, the app needs a
+little while to prepare it from your game files. Each player in a co-op session runs their own copy.
 
-To use a phone too, start `Start with phone access.bat` instead, click **Pair phone** on the PC page and scan the
-QR code with a phone on the same Wi-Fi (plain HTTP: trusted home networks only). Windows may ask whether to allow
-network access for that.
+**Windows:** unzip `SnowrunnerMinimapCompanion-windows.zip` and run `SnowrunnerMinimapCompanion.exe`.
+SmartScreen may warn about an unknown app, because the build isn't signed.
 
-Tested so far with the Steam version (build 26218478). Each player in a co-op session runs their own copy.
-Windows SmartScreen may warn about an unknown app, because the build isn't signed.
+**Linux (Steam with Proton):** unpack `SnowrunnerMinimapCompanion-linux.tar.gz` and run
+`./SnowrunnerMinimapCompanion`. Reading the game's position needs permission to read another of your own
+processes; if the app reports "Telemetry unavailable" (`process_read_denied`), allow it until the next reboot
+with `sudo sysctl kernel.yama.ptrace_scope=0`.
+
+**macOS:** not supported yet. The Mac version of the game is a different (native Apple Silicon) build, and
+macOS doesn't allow reading another app's memory.
+
+**Phones:** start `Start with phone access.bat` (Windows) or `./start-with-phone-access.sh` (Linux) instead,
+click **Pair phone** on the PC page and scan the QR code with a phone on the same Wi-Fi (plain HTTP: trusted home
+networks only). Your firewall may ask whether to allow network access for that.
+
+Tested so far with the Steam version (build 26218478) on Linux; the Windows build is new and not yet tested with
+the game.
 
 ## Run (development)
 ```bash
