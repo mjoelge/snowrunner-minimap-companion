@@ -37,13 +37,24 @@ jobs:
       - name: Tests
         working-directory: bridge
         run: python -m pytest -q
+      - name: Satellite map pack (optional release asset "satellite-pack.zip" under tag "satellite-pack")
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          gh release download satellite-pack -R "${{ github.repository }}" -p satellite-pack.zip -D build 2>$null
+          if (Test-Path build/satellite-pack.zip) {
+            Expand-Archive -Force build/satellite-pack.zip satellite
+            Write-Host "satellite pack:" (Get-ChildItem satellite).Count "files"
+          } else { Write-Host "no satellite pack release asset: building with relief maps only" }
+          $global:LASTEXITCODE = 0
       - name: Build
         run: |
           New-Item -ItemType Directory -Force build/client | Out-Null
           Copy-Item client/index.html, client/app.js, client/style.css build/client/
           Copy-Item -Recurse client/fonts build/client/fonts
           python -m PyInstaller --noconfirm --onedir --console --name SnowrunnerMinimapCompanion `
-            --paths bridge --add-data "build/client:client" `
+            --paths bridge --add-data "build/client:client" --add-data "satellite:satellite" `
             --collect-submodules uvicorn --collect-submodules trailnav --hidden-import websockets `
             packaging/windows/companion.py
           $out = "dist/SnowrunnerMinimapCompanion"

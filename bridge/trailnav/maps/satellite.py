@@ -1,17 +1,15 @@
-"""High-resolution satellite-style maps from local MapRunner TIFF exports (the player's own files).
+"""High-resolution satellite-style maps from a map pack: a folder bundled with the app (or given with --satellite).
 
-Layout expected (as produced by the player's export): <root>/<region>_<map>__satellite.tif and
-<root>/../details/<basename(root)>/<region>_<map>__satellite.json, whose "tile_directory" names the level id.
-The TIFFs are tiled (256 px) with each tile a standalone WebP image, so no TIFF/WebP codec is needed beyond
-Pillow's WebP decoder, and full-zoom tiles are served straight out of the TIFF (no copy).
+Pack layout (see satellite/README.md): `<pack>/maps.json` (name, license, attribution, and per level the image file
+and optional raw-world bounds) plus the images. Without a maps.json, files named `<level id>.<ext>` are used.
+Images can be PNG / JPEG / WebP / TIFF, or tiled TIFFs whose 256 px tiles are standalone WebP images (served
+straight out of the file at full zoom, no copy).
 
-Georeference (model): the image is a square whose side is the terrain's longer dimension, centred on the
-terrain; non-square terrain is padded with black. Found by registering the images against each level's tint map
-(the terrain colour texture, stretched over the terrain) and confirmed against map markers (Black River
-watchtowers land within ~2 m). Every build re-checks its own map the same way (brightness and edge searches
-that must agree): within VERIFY_TOL_M of the model -> "verified"; confidently different -> the measured
-georeference is used instead ("corrected"); a low-contrast map that cannot be checked uses the model
-("model-unverified").
+Georeference (model, unless the pack gives bounds): the image is a square whose side is the terrain's longer
+dimension, centred on the terrain; non-square terrain is padded. Every build re-checks the image against the
+level's own tint map (the terrain colour texture) with brightness and edge searches that must agree: within
+VERIFY_TOL_M of the model -> "verified"; confidently different -> the measured georeference is used ("registered");
+a low-contrast map that cannot be checked uses the model ("model-unverified").
 """
 from __future__ import annotations
 
@@ -40,21 +38,57 @@ class SatelliteError(Exception):
     pass
 
 
-# ------------------------------------------------------------------ discovery / TIFF access
+# ------------------------------------------------------------------ discovery / image access
+IMAGE_EXTS = (".tif", ".tiff", ".png", ".jpg", ".jpeg", ".webp")
+LEVEL_RE = re.compile(r"^level_[a-z0-9_]{2,40}$")
+MAX_SIDE = 32768
+
+
+def default_pack_dir() -> str:
+    """The map pack bundled with the app: <app>/satellite (packaged) or <repo>/satellite (source checkout)."""
+    import sys
+    if getattr(sys, "frozen", False):
+        return os.path.join(getattr(sys, "_MEIPASS", ""), "satellite")
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "satellite"))
+
+
+def _manifest(root: str) -> dict:
+    try:
+        with open(os.path.join(root, "maps.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def discover(root: str) -> dict[str, str]:
-    """{level_id: satellite tif path} for every map whose details file names its level."""
+    """{level_id: image path} of a map pack folder: maps.json entries, plus files named <level id>.<ext>."""
     root = os.path.abspath(root)
-    details = os.path.join(os.path.dirname(root), "details", os.path.basename(root))
+    if not os.path.isdir(root):
+        return {}
     out = {}
-    for j in sorted(glob.glob(os.path.join(details, "*__satellite.json"))):
-        try:
-            d = json.load(open(j))
-        except (OSError, ValueError):
-            continue
-        m = re.search(r"/levels/(level_[a-z0-9_]{2,40})/", str(d.get("tile_directory", "")))
-        tif = os.path.join(root, os.path.basename(j)[:-len(".json")] + ".tif")
-        if m and os.path.isfile(tif):
-            out[m[1]] = tif
+    for level, entry in (_manifest(root).get("maps") or {}).items():
+        f = entry.get("file") if isinstance(entry, dict) else None
+        p = os.path.abspath(os.path.join(root, f)) if isinstance(f, str) else None
+        if LEVEL_RE.match(level) and p and p.startswith(root + os.sep) and os.path.isfile(p):
+            out[level] = p
+    for name in sorted(os.listdir(root)):
+        stem, ext = os.path.splitext(name)
+        if ext.lower() in IMAGE_EXTS and LEVEL_RE.match(stem) and stem not in out:
+            out[stem] = os.path.join(root, name)
+    return out
+
+
+def pack_meta(path: str) -> dict:
+    """Pack-level info and this map's entry for an image of a pack: {name, license, attribution, url, bounds}."""
+    root = os.path.dirname(os.path.abspath(path))
+    d = _manifest(root)
+    entry = next((e for e in (d.get("maps") or {}).values()
+                  if isinstance(e, dict) and os.path.abspath(os.path.join(root, str(e.get("file", "")))) == os.path.abspath(path)), {})
+    out = {k: str(entry.get(k) or d.get(k) or "")[:300] for k in ("name", "license", "attribution", "url")}
+    b = entry.get("bounds")
+    if isinstance(b, dict) and all(isinstance(b.get(k), (int, float)) for k in ("xMin", "xMax", "zMin", "zMax")):
+        out["bounds"] = {k: float(b[k]) for k in ("xMin", "xMax", "zMin", "zMax")}
     return out
 
 
@@ -103,6 +137,45 @@ class TiffTiles:
                         t = t.resize((cell, cell), Image.BOX)
                     out[ty * cell:(ty + 1) * cell, tx * cell:(tx + 1) * cell] = np.asarray(t)
         return out
+
+
+class PlainImage:
+    """Any image Pillow reads (PNG / JPEG / WebP / TIFF): resampled once to a square power-of-two tile grid."""
+
+    def __init__(self, path: str):
+        self.path = path
+        try:
+            with Image.open(path) as im:
+                w, h = im.size
+        except (OSError, ValueError, Image.DecompressionBombError) as e:
+            raise SatelliteError(f"unreadable_image:{type(e).__name__}")
+        if not (TILE_PX <= w <= MAX_SIDE and TILE_PX <= h <= MAX_SIDE):
+            raise SatelliteError(f"bad_image_size:{w}x{h}")
+        self.src_size = (w, h)
+        n = max(1, 2 ** math.ceil(math.log2(max(w, h) / TILE_PX)))
+        self.width = self.height = n * TILE_PX                 # model() then checks the source is square
+        self.square = w == h
+        self.nx = self.ny = n
+        st = os.stat(path)
+        self.stamp = f"{st.st_size}|{int(st.st_mtime)}"
+
+    def image(self) -> Image.Image:
+        with Image.open(self.path) as im:
+            return im.convert("RGB").resize((self.width, self.height), Image.LANCZOS)
+
+    def mosaic(self, cell: int) -> np.ndarray:
+        with Image.open(self.path) as im:
+            return np.asarray(im.convert("RGB").resize((self.nx * cell, self.ny * cell), Image.BOX))
+
+
+def open_source(path: str):
+    """A tiled WebP TIFF (served natively) or any other image."""
+    if path.lower().endswith((".tif", ".tiff")):
+        try:
+            return TiffTiles(path)
+        except (OSError, SatelliteError):
+            pass
+    return PlainImage(path)
 
 
 # ------------------------------------------------------------------ registration
@@ -170,7 +243,7 @@ def model(pak: extract.Pak, level: str, tiles: TiffTiles) -> dict:
     hw, hh = extract.pct_dims(pak, f"[textures]/pct/{level}_height_map.pct")
     ex, ez = (hw - 1) * extract.M_PER_TEXEL, (hh - 1) * extract.M_PER_TEXEL
     side = max(ex, ez)
-    if tiles.width != tiles.height:
+    if tiles.width != tiles.height or not getattr(tiles, "square", True):
         raise SatelliteError("image_not_square")
     return {"metersPerPx": side / tiles.width, "x0": -side / 2, "z1": side / 2, "terrainM": [ex, ez]}
 
@@ -236,16 +309,17 @@ def verify(level: str, pak_path: str, tiles: TiffTiles, log=print) -> dict:
 # ------------------------------------------------------------------ build / cache
 def revision(pak_path: str, tiles: TiffTiles) -> str:
     """Keyed on the level archive and the image file only: independent of the relief map's build."""
-    return hashlib.sha256(f"{extract._revision(pak_path)}|{tiles.stamp}|s{SAT_VERSION}".encode()).hexdigest()[:12]
+    meta = json.dumps(pack_meta(tiles.path), sort_keys=True)
+    return hashlib.sha256(f"{extract._revision(pak_path)}|{tiles.stamp}|{meta}|s{SAT_VERSION}".encode()).hexdigest()[:12]
 
 
 def sat_dir(level: str, rev: str) -> str:
     return os.path.join(extract.level_dir(level), f"sat-{rev}")
 
 
-def _tiles_or_none(tif: str) -> TiffTiles | None:
+def _tiles_or_none(tif: str):
     try:
-        return TiffTiles(tif)
+        return open_source(tif)
     except (OSError, SatelliteError):
         return None
 
@@ -286,7 +360,9 @@ def build(level: str, pak_path: str, tif: str, progress=None, log=print) -> dict
 
 
 def _build(level: str, pak_path: str, tif: str, progress, log) -> dict:
-    tiles = TiffTiles(tif)
+    tiles = open_source(tif)
+    native = isinstance(tiles, TiffTiles)
+    meta = pack_meta(tif)
     rev = revision(pak_path, tiles)
     out = sat_dir(level, rev)
     if os.path.exists(os.path.join(out, "manifest.json")):
@@ -294,10 +370,18 @@ def _build(level: str, pak_path: str, tif: str, progress, log) -> dict:
     base = extract.level_dir(level)
     os.makedirs(base, exist_ok=True)
     pak = extract.Pak(pak_path)
-    reg = model(pak, level, tiles)
+    if meta.get("bounds"):                       # the pack states where the image lies (raw world metres)
+        b = meta["bounds"]
+        if abs((b["xMax"] - b["xMin"]) / tiles.width - (b["zMax"] - b["zMin"]) / tiles.height) > 1e-3:
+            raise SatelliteError("bounds_not_square_pixels")
+        reg = {"metersPerPx": (b["xMax"] - b["xMin"]) / tiles.width, "x0": b["xMin"], "z1": b["zMax"]}
+        check = {"status": "pack", "reason": "bounds from maps.json"}
+    else:
+        reg = model(pak, level, tiles)
     if progress:
         progress(0.05)
-    check = verify(level, pak_path, tiles, log=log)
+    if not meta.get("bounds"):
+        check = verify(level, pak_path, tiles, log=log)
     if check["status"] == "corrected":          # two agreeing searches measured something else: trust them
         L = check["lum"]
         side = reg["metersPerPx"] * tiles.width + L["dSide"]
@@ -317,10 +401,12 @@ def _build(level: str, pak_path: str, tif: str, progress, log) -> dict:
         markers = []
     tmp = tempfile.mkdtemp(prefix=f".sat-{rev}-", dir=base)
     try:
-        # z = max_zoom - 1 from 2x2 source tiles, then halve; z = max_zoom is served from the TIFF itself
-        im = Image.fromarray(tiles.mosaic(TILE_PX // 2))
-        for z in range(max_zoom - 1, -1, -1):
-            if z != max_zoom - 1:
+        # tiled TIFF: z = max_zoom is served from the file itself, the rest is built from 2x2 source tiles;
+        # other images: every zoom is cut from the resampled image
+        top = max_zoom - 1 if native else max_zoom
+        im = Image.fromarray(tiles.mosaic(TILE_PX // 2)) if native else tiles.image()
+        for z in range(top, -1, -1):
+            if z != top:
                 im = im.resize((max(1, im.width // 2), max(1, im.height // 2)), Image.LANCZOS)
             zd = os.path.join(tmp, "tiles", str(z))
             os.makedirs(zd)
@@ -329,7 +415,7 @@ def _build(level: str, pak_path: str, tif: str, progress, log) -> dict:
                     im.crop((tx * TILE_PX, ty * TILE_PX, (tx + 1) * TILE_PX, (ty + 1) * TILE_PX)).save(
                         os.path.join(zd, f"{tx}_{ty}.webp"), quality=82, method=4)
             if progress:
-                progress(0.4 + 0.6 * (max_zoom - z) / max_zoom)
+                progress(0.4 + 0.6 * (top + 1 - z) / (top + 1))
         im.resize((512, 512), Image.LANCZOS).convert("RGB").save(os.path.join(tmp, "preview.jpg"), quality=85)
         mpp = reg["metersPerPx"]
         manifest = {
@@ -340,11 +426,14 @@ def _build(level: str, pak_path: str, tif: str, progress, log) -> dict:
             "rawBounds": {"xMin": reg["x0"], "xMax": reg["x0"] + W * mpp, "zMin": reg["z1"] - H * mpp, "zMax": reg["z1"]},
             "imageYAxis": "-z",
             "terrainTexels": [hm.shape[1], hm.shape[0]],
-            "assetSource": "local-file:maprunner-satellite",
-            "calibrationStatus": {"verified": "verified", "corrected": "registered"}.get(check["status"], "model-unverified"),
+            "assetSource": "satellite-pack" + (f":{meta['name']}" if meta.get("name") else ""),
+            "attribution": " · ".join(x for x in (meta.get("attribution"), meta.get("license")) if x),
+            "calibrationStatus": {"verified": "verified", "corrected": "registered",
+                                  "pack": "pack-georeferenced"}.get(check["status"], "model-unverified"),
             "verification": check,
-            "native": {"path": os.path.abspath(tif), "stamp": tiles.stamp, "zoom": max_zoom},
         }
+        if native:
+            manifest["native"] = {"path": os.path.abspath(tif), "stamp": tiles.stamp, "zoom": max_zoom}
         with open(os.path.join(tmp, "pois.json"), "w") as f:
             json.dump(markers, f)
         with open(os.path.join(tmp, "manifest.json"), "w") as f:

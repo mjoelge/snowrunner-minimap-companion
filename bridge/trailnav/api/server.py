@@ -160,6 +160,7 @@ def public_manifest(m: dict) -> dict:
     keep = ("schemaVersion", "levelId", "mapRevision", "widthPx", "heightPx", "tileSizePx", "tileFormat",
             "minZoom", "maxZoom", "metersPerPx", "assetSource", "calibrationStatus")
     out = {k: m[k] for k in keep}
+    out["attribution"] = m.get("attribution") or ""          # map pack credit, shown on the map
     out["publicToPixel"] = affine
     out["calibrationStatus"] = CALIBRATION.get(m["levelId"], m["calibrationStatus"])
     return out
@@ -633,10 +634,10 @@ def run(a):
     provider = make_provider(a, set(paks))
     txt = strings_text(inst) if inst else ""
     host = "0.0.0.0" if a.lan else a.host
-    sat_root = getattr(a, "satellite", None) or os.environ.get("TRAILNAV_SATELLITE")
-    satellite = sat_mod.discover(sat_root) if sat_root else {}
-    if sat_root:
-        print(f"Satellite maps: {len(satellite)} found in {sat_root} "
+    sat_root = getattr(a, "satellite", None) or os.environ.get("TRAILNAV_SATELLITE") or sat_mod.default_pack_dir()
+    satellite = sat_mod.discover(sat_root)
+    if satellite:
+        print(f"Satellite maps: {len(satellite)} in {sat_root} "
               f"({len(set(satellite) & set(paks))} for installed levels; checked against the game on first use)")
     models = VehicleModels(inst.paks_dir if inst else None)
     if isinstance(provider, game_mod.GameProvider):

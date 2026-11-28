@@ -236,3 +236,6 @@ b.y { color:var(--accent); font-weight:700; }
 
 /* desktop browsers: the whole UI 50% larger (the map itself keeps its scale; markers grow in app.js) */
 .desktop #map-head,.desktop #waiting,.desktop .bottom-hud,.desktop .sheet,.desktop #overlay-msg { zoom:1.5; }
+#map-credit { position:fixed; left:var(--left); bottom:2px; z-index:1; max-width:60vw; font-size:10px; line-height:1.2;
+  color:#fff9; text-shadow:0 0 2px #000; pointer-events:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#map-credit:empty { display:none; }

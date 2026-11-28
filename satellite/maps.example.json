@@ -1,0 +1,11 @@
+{
+  "name": "Example pack",
+  "license": "CC BY 4.0",
+  "attribution": "Satellite imagery: Example Author",
+  "url": "https://example.com/where-the-maps-come-from",
+  "maps": {
+    "level_us_01_01": {"file": "level_us_01_01.webp"},
+    "level_ru_05_01": {"file": "level_ru_05_01.png", "attribution": "Factory Grounds: Another Author"},
+    "level_us_02_01": {"file": "custom-frame.jpg", "bounds": {"xMin": -1024, "xMax": 1024, "zMin": -1024, "zMax": 1024}}
+  }
+}

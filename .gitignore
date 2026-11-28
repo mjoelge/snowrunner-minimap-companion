@@ -14,3 +14,8 @@ fog_level_*
 cache/
 node_modules/
 .claude/settings.local.json
+# satellite map pack: images are large and come from a release asset (see satellite/README.md)
+satellite/*
+!satellite/README.md
+!satellite/maps.example.json
+!satellite/maps.json

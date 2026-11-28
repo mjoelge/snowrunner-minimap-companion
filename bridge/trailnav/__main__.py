@@ -81,7 +81,7 @@ def main(argv=None):
     s.add_argument("--rate", type=float, default=10)
     s.add_argument("--record", help="append live samples to this JSONL trace")
     s.add_argument("--satellite", metavar="DIR",
-                   help="folder of MapRunner satellite TIFF exports (<region>_<map>__satellite.tif, with ../details/); "
+                   help="satellite map pack folder (see satellite/README.md; default: the bundled pack); "
                         "used instead of the generated relief maps where they check out (env: TRAILNAV_SATELLITE)")
     s.set_defaults(fn=cmd_serve)
     b = sub.add_parser("build-map")

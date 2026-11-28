@@ -441,6 +441,8 @@ function frame() {
   $("compass-n").style.transform = `rotate(${na}rad)`;
   S.vp = vp; S.m = m;
   updateScaleBar(m, vp);
+  const credit = m.attribution || "";                       // satellite map pack credit (license requirement)
+  if ($("map-credit").textContent !== credit) $("map-credit").textContent = credit;
 }
 
 function updateScaleBar(m, vp) {

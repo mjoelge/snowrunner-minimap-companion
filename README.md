@@ -46,24 +46,23 @@ uv venv .venv && uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/python -m trailnav diagnose --raw            # read-only probe, prints JSON lines
 .venv/bin/python -m trailnav serve --provider game      # http://127.0.0.1:8765/
 .venv/bin/python -m trailnav serve --provider game --lan  # opt-in phone access (plain HTTP, trusted Wi-Fi only)
-.venv/bin/python -m trailnav serve --provider game --lan --satellite ~/maps/snowrunner   # satellite maps
+.venv/bin/python -m trailnav serve --provider game --lan --satellite ~/my-map-pack   # another satellite map pack
 .venv/bin/python -m trailnav serve --provider mock      # demo feed, always labelled MOCK
 .venv/bin/python -m pytest -q
 ```
 With `--lan`, open the desktop page, press 📱 and scan the QR code with the phone. The pairing code is
 single-use, expires after 10 minutes and is exchanged for an HttpOnly session cookie.
 
-## Satellite maps (optional, your own files)
-`serve --satellite DIR` (or `TRAILNAV_SATELLITE=DIR`) uses MapRunner satellite TIFF exports instead of the
-generated relief maps. DIR holds `<region>_<map>__satellite.tif`; the level of each file is read from
-`DIR/../details/<basename DIR>/*__satellite.json`. Nothing is copied into the repo or sent anywhere.
-- Georeference: the image is a square as wide as the terrain's longer side, centred on the terrain (non-square
-  terrain is padded with black). Each map is checked once against the level's own terrain colour texture
-  (two independent searches that must agree): `verified` when it matches, `registered` when it confidently
-  measures something slightly different (that measurement is used), `model-unverified` for low-contrast maps
-  that can't be checked.
-- Full-zoom tiles are served straight from the TIFF (WebP, ~0.06-0.12 m/px); lower zooms (~25 MB per map) are
-  built once into the app cache. While a satellite map is being prepared the relief map is shown.
+## Satellite maps
+Satellite-style maps come from a **map pack** in `satellite/` that is bundled with the app; where a level has
+no pack image, the app draws its own relief map from your game files. The pack is meant to be swapped: put the
+images in `satellite/` and describe them (license, attribution, file per level) in `satellite/maps.json`. See
+`satellite/README.md` for the format. The pack's credit line is shown on the map. `serve --satellite DIR` (or
+`TRAILNAV_SATELLITE=DIR`) uses another pack folder instead.
+- Placement: each image is a square covering the terrain (or has explicit bounds in `maps.json`) and is checked
+  once against the level's own terrain colour texture: `verified` when it matches, `registered` when it is
+  slightly off (the measured placement is used), `model-unverified` for low-contrast maps that can't be checked.
+- Lower zoom levels are built once into the app cache.
 
 ## Look and feel
 The phone UI follows SnowRunner's own menus: condensed uppercase type, grungy translucent panels, yellow brush

@@ -1,4 +1,4 @@
-"""Satellite maps: TIFF tile access, discovery, georeference model, and native tile serving (no game files)."""
+"""Satellite map packs: discovery, image access, georeference model, builds and tile serving (no game files)."""
 import io
 import json
 import os
@@ -16,7 +16,7 @@ COLORS = [(200, 30, 30), (30, 200, 30), (30, 30, 200), (200, 200, 30)]
 
 
 def make_tiff(path, nx=2, ny=2, compression=50001, tile=256):
-    """Minimal tiled TIFF whose tiles are standalone WebP images (like the MapRunner exports)."""
+    """Minimal tiled TIFF whose tiles are standalone WebP images."""
     tiles = []
     for i in range(nx * ny):
         b = io.BytesIO(); Image.new("RGB", (tile, tile), COLORS[i % 4]).save(b, "WEBP", quality=90)
@@ -70,15 +70,63 @@ def test_non_webp_tiff_is_refused(tmp_path):
         sat.TiffTiles(str(p))
 
 
-def test_discover_reads_level_from_details(tmp_path):
-    root = tmp_path / "snowrunner"; root.mkdir()
-    det = tmp_path / "details" / "snowrunner"; det.mkdir(parents=True)
-    make_tiff(root / "michigan_black-river__satellite.tif")
-    (det / "michigan_black-river__satellite.json").write_text(json.dumps(
-        {"tile_directory": "https://cdn3.maprunner.info/snowrunner/levels/level_us_01_01/incomplete"}))
-    (det / "nowhere__satellite.json").write_text(json.dumps({"tile_directory": "https://x/levels/level_us_09_09/a"}))
-    (det / "bad__satellite.json").write_text("{not json")
-    assert sat.discover(str(root)) == {"level_us_01_01": str(root / "michigan_black-river__satellite.tif")}
+def test_pack_discovery_and_meta(tmp_path):
+    root = tmp_path / "satellite"; root.mkdir()
+    Image.new("RGB", (256, 256)).save(root / "a.png")
+    Image.new("RGB", (256, 256)).save(root / "level_us_02_01.jpg")            # by file name
+    Image.new("RGB", (256, 256)).save(root / "notes.png")                     # not a level: ignored
+    (tmp_path / "outside.png").write_bytes(b"x")
+    (root / "maps.json").write_text(json.dumps({
+        "name": "Test pack", "license": "CC BY 4.0", "attribution": "Imagery: Someone",
+        "maps": {"level_us_01_01": {"file": "a.png", "bounds": {"xMin": -10, "xMax": 10, "zMin": -10, "zMax": 10}},
+                 "level_us_03_01": {"file": "../outside.png"},                 # outside the pack: refused
+                 "level_us_04_01": {"file": "missing.png"},
+                 "../evil": {"file": "a.png"}}}))
+    found = sat.discover(str(root))
+    assert found == {"level_us_01_01": str(root / "a.png"), "level_us_02_01": str(root / "level_us_02_01.jpg")}
+    m = sat.pack_meta(found["level_us_01_01"])
+    assert m["name"] == "Test pack" and m["attribution"] == "Imagery: Someone" and m["license"] == "CC BY 4.0"
+    assert m["bounds"] == {"xMin": -10.0, "xMax": 10.0, "zMin": -10.0, "zMax": 10.0}
+    assert "bounds" not in sat.pack_meta(found["level_us_02_01"])
+    assert sat.discover(str(tmp_path / "nope")) == {}
+
+
+def test_plain_image_source(tmp_path):
+    p = tmp_path / "level_x.png"
+    Image.new("RGB", (300, 300), (10, 200, 30)).save(p)
+    t = sat.open_source(str(p))
+    assert isinstance(t, sat.PlainImage) and (t.width, t.nx, t.square) == (512, 2, True)   # next power-of-two grid
+    assert t.mosaic(4).shape == (8, 8, 3) and t.image().size == (512, 512)
+    q = tmp_path / "wide.png"; Image.new("RGB", (512, 256)).save(q)
+    assert not sat.open_source(str(q)).square
+    (tmp_path / "junk.png").write_bytes(b"not an image")
+    with pytest.raises(sat.SatelliteError):
+        sat.open_source(str(tmp_path / "junk.png"))
+
+
+def test_build_plain_image_with_pack_bounds(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path / "home"))
+    root = tmp_path / "satellite"; root.mkdir()
+    Image.new("RGB", (512, 512), (90, 120, 60)).save(root / "level_tx.webp")
+    (root / "maps.json").write_text(json.dumps({"attribution": "Imagery: Someone", "license": "CC0",
+        "maps": {"level_tx": {"file": "level_tx.webp", "bounds": {"xMin": -256, "xMax": 256, "zMin": -256, "zMax": 256}}}}))
+    pak = tmp_path / "level_tx.pak"; pak.write_bytes(b"stat-able")
+
+    class NoPak:
+        def read(self, name):
+            raise extract.PakError("missing")
+    monkeypatch.setattr(extract, "Pak", lambda path: NoPak())
+    monkeypatch.setattr(extract, "read_heightmap", lambda p, level: __import__("numpy").zeros((65, 65), "float32"))
+    man = sat.build("level_tx", str(pak), str(root / "level_tx.webp"), log=lambda *a: None)
+    assert man["calibrationStatus"] == "pack-georeferenced" and "native" not in man
+    assert man["attribution"] == "Imagery: Someone · CC0" and man["metersPerPx"] == 1.0
+    assert man["rawBounds"] == {"xMin": -256.0, "xMax": 256.0, "zMin": -256.0, "zMax": 256.0}
+    d, again = sat.find_built("level_tx", str(pak), str(root / "level_tx.webp"))
+    assert again["mapRevision"] == man["mapRevision"]
+    assert os.path.isfile(os.path.join(d, "tiles", str(man["maxZoom"]), "1_1.webp"))       # full zoom cut too
+    assert os.path.isfile(os.path.join(d, "tiles", "0", "0_0.webp"))
+    from trailnav.api.server import public_manifest
+    assert public_manifest(man)["attribution"] == "Imagery: Someone · CC0"                  # credit reaches the map
 
 
 def test_model_square_image_centred_on_terrain(tmp_path, monkeypatch):
