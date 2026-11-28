@@ -1,0 +1,16 @@
+# never commit game assets, saves, caches, dumps, traces or credentials
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.pak
+*.pct
+*.stg
+*.dds
+CompleteSave*
+fog_level_*
+*.dmp
+*.jsonl
+cache/
+node_modules/
+.claude/settings.local.json

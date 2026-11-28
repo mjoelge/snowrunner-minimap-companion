@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#20231e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Snowrunner Minimap Companion</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<canvas id="map" aria-label="Vehicle navigation map"></canvas>
+
+<header id="map-head">
+  <div id="top">
+    <div id="mapname" class="map-title">TrailNav</div>
+    <div class="map-meta">
+      <span id="status" role="status" aria-live="polite"><span class="dot"></span><span id="status-text">Connecting</span></span>
+      <span id="modelabel"></span>
+    </div>
+  </div>
+  <button id="btn-compass" class="btn compass" aria-label="Toggle heading-up / north-up">
+    <svg aria-hidden="true" viewBox="0 0 40 40"><g id="compass-n"><path fill="var(--accent)" d="M20 4l6 17-6-3-6 3z"/><path fill="#b5b8ae" d="M20 36l-6-14 6-3 6 3z"/></g></svg>
+  </button>
+  <div id="guidance" class="hidden">
+    <span class="direction"><span id="g-arrow">↑</span></span>
+    <div><div id="g-label"></div><strong id="g-dist">–</strong><span class="bearing" id="g-brg">–</span>
+    <span class="straight">Straight line</span></div>
+  </div>
+  <div id="mission-card" class="hidden">
+    <button id="mc-open" aria-label="Mission details"><span id="mc-kind"></span><strong id="mc-title"></strong><span id="mc-step"></span></button>
+    <button id="mc-stop" class="btn small-btn" aria-label="Stop mission guidance">✕</button>
+  </div>
+</header>
+
+<section id="waiting" class="hidden" aria-labelledby="waiting-title">
+  <svg class="waiting-map" aria-hidden="true" viewBox="0 0 106 74">
+    <g fill="none" stroke="currentColor" stroke-linejoin="round">
+      <path fill="#30382f" stroke-width="2" d="M7 24l29-10 32 10 29-10v44L68 68 36 58 7 68z"/>
+      <path d="M36 14v44m32-34v44"/>
+      <path opacity=".5" d="M8 42l13-4 7-9 8-1 10 5 5 8 16 4 13-3 9-9 8-3M8 48l16-5 7-9 5-1 7 4 5 8 20 5 15-4 9-8 5-2"/>
+    </g>
+    <path fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="3 3" d="M22 54l7-7 9 2 13-13 12 3 12-15"/>
+    <path fill="var(--accent)" d="M75 5a8 8 0 0 1 8 8c0 6-8 14-8 14s-8-8-8-14a8 8 0 0 1 8-8z"/>
+    <circle cx="75" cy="13" r="3" fill="var(--ink)"/>
+  </svg>
+  <h2 id="waiting-title">Waiting for your truck</h2>
+  <p>Open a map in SnowRunner. The map will connect to your truck automatically.</p>
+</section>
+
+<div class="bottom-hud">
+  <div class="map-utilities">
+    <div id="scalebar"><span id="scalebar-txt"></span><div id="scalebar-bar"></div></div>
+    <div id="controls">
+      <button id="btn-center" class="btn hidden" aria-label="Recenter on truck"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v4m10 6h-4m-6 10v-4M2 12h4 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0z"/></svg></button>
+      <div class="zoom"><button id="btn-zoom-out" class="btn" aria-label="Zoom out">−</button><button id="btn-zoom-in" class="btn" aria-label="Zoom in">+</button></div>
+    </div>
+  </div>
+  <div class="drive-dock">
+    <div id="stats">
+      <div class="speed-label brush"><strong id="speed">–</strong><span class="unit">km/h</span></div>
+      <div id="heading">–</div>
+    </div>
+    <nav id="tools" aria-label="Map tools">
+      <button id="btn-layers" class="btn" aria-label="Map layers" aria-controls="layersheet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5"/></svg>Layers</button>
+      <button id="btn-wp" class="btn" aria-label="Waypoint mode" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 21V4m0 1c4-5 8 5 14 0v9c-6 5-10-5-14 0"/></svg>Route</button>
+      <button id="btn-missions" class="btn" aria-label="Missions: tasks, contracts and contests" aria-controls="missionsheet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H5v17h14V4h-3 M8 3h8v3H8z M8 11l2 2 4-4 M8 17h8"/></svg>Missions</button>
+      <button id="btn-pc" class="btn" aria-label="PC minimap remote" aria-controls="pcsheet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H3z M12 17v4m-5 0h10"/></svg>PC map</button>
+      <button id="btn-phone" class="btn hidden" aria-label="Connect phone" aria-controls="pairsheet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10v20H7z M11 18h2"/></svg>Pair phone</button>
+    </nav>
+    <section id="editbar" class="hidden" aria-label="Private route editor">
+      <div class="edit-head"><strong>Private route</strong><button id="edit-done" class="done">Done</button></div>
+      <p id="edit-text" role="status"></p>
+      <div class="edit-actions"><button id="edit-fetch">Fetch from game</button><button id="edit-clear">Clear route</button></div>
+    </section>
+  </div>
+</div>
+
+<dialog id="pairsheet" class="sheet" aria-labelledby="pairsheet-title">
+  <div class="sheet-head"><h2 class="brush" id="pairsheet-title">Connect your phone</h2><button id="pair-close" class="btn small-btn" aria-label="Close">✕</button></div>
+  <div id="pair-body"></div>
+</dialog>
+
+<dialog id="layersheet" class="sheet" aria-labelledby="layersheet-title">
+  <div class="sheet-head"><h2 class="brush" id="layersheet-title">Map layers</h2><button id="layers-close" class="btn small-btn" aria-label="Close">✕</button></div>
+  <p class="hint">On live maps, only explored locations appear.</p>
+  <div id="layer-list"></div>
+</dialog>
+
+<dialog id="pcsheet" class="sheet" aria-labelledby="pcsheet-title">
+  <div class="sheet-head"><h2 class="brush" id="pcsheet-title">PC minimap</h2><button id="pc-close" class="btn small-btn" aria-label="Close">✕</button></div>
+  <p class="hint" id="pc-host">–</p>
+  <div class="row"><span>On-screen map</span><button id="pc-visible" class="toggle" role="switch" aria-label="Show on-screen PC map" aria-checked="false"><span class="switch-track"></span></button></div>
+  <div class="row"><span>Orientation</span><div class="seg" id="pc-mode"><button data-v="heading">Heading up</button><button data-v="north">North up</button></div></div>
+  <div class="row"><span>Zoom</span><div class="seg"><button id="pc-zout" aria-label="Zoom PC map out">−</button><button id="pc-zin" aria-label="Zoom PC map in">+</button></div></div>
+  <div class="row"><span>Size</span><div class="seg" id="pc-size"><button data-v="220">S</button><button data-v="320">M</button><button data-v="400">L</button><button data-v="520">XL</button></div></div>
+</dialog>
+
+<dialog id="missionsheet" class="sheet" aria-labelledby="missionsheet-title">
+  <div class="sheet-head"><button id="ms-back" class="btn small-btn hidden" aria-label="Back to list">‹</button><h2 class="brush" id="missionsheet-title">Missions</h2><button id="ms-close" class="btn small-btn" aria-label="Close">✕</button></div>
+  <div id="ms-body"></div>
+</dialog>
+
+<div id="overlay-msg" class="center-msg hidden"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

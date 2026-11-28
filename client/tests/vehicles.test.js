@@ -1,0 +1,50 @@
+// Vehicle drawings: which model each vehicle uses, trailers/cargo joining their truck, enlargement when zoomed out.
+// Run: node client/tests/vehicles.test.js
+require("./env")(`
+  const model = (name, kind, len) => ({ state: "ok", sprites: new Map(),
+    m: { name, kind, bounds: [-len / 2, len / 2, -1, 1], colors: ["#888"], tris: [[0, 0, 0, 100, 0, 0, 100]] } });
+  S.models.set("truck_a", model("truck_a", "truck", 8));
+  S.models.set("trailer_b", model("trailer_b", "trailer", 10));
+  S.models.set("cargo_c", model("cargo_c", "cargo", 2));
+  S.models.set("truck_d", model("truck_d", "truck", 7));
+  S.layers = { players: true, vehicles: false };
+  const m = { metersPerPx: 1, publicToPixel: [1, 0, 0, 0, -1, 0] };
+  const vp = { s: 1, C: [200, 400], pc: [0, 0], L: [1, 0, 0, 1], Li: [1, 0, 0, 1] };   // 1 css px per metre: far out
+  const d = { valid: true, truckModel: "truck_a",
+    vehicles: [
+      { id: "t1", eastM: 0, northM: -9.5, headingDeg: 0, kind: "parked", model: "trailer_b" },      // hitched behind us
+      { id: "p1", eastM: 300, northM: 0, headingDeg: 90, kind: "player", model: "truck_d", name: "Kim" },
+      { id: "x1", eastM: -300, northM: 0, headingDeg: 0, kind: "parked", model: "trailer_b" },     // lone parked trailer
+      { id: "u1", eastM: 50, northM: 50, headingDeg: 0, kind: "parked" },                           // unknown vehicle
+    ],
+    cargo: [{ id: "c1", model: "cargo_c", eastM: 0, northM: -2, headingDeg: 0, on: "self" },
+            { id: "c2", model: "cargo_c", eastM: 300, northM: 0, headingDeg: 0, on: "gone" }] };
+  trackFleet(d, performance.now(), "k");
+  const pose = { e: 0, n: 0, h: 0 };
+  const f = buildFleet(d, m, vp, pose, true);
+  const by = Object.fromEntries(f.items.map((i) => [i.id, i]));
+  h.out.push(["own truck drawn with its model", by.self.e === S.models.get("truck_a") && by.self.group === "self"]);
+  h.out.push(["hitched trailer joins the player's truck", by.t1.anchor === by.self && by.t1.style === "self" && by.t1.visible]);
+  h.out.push(["cargo on the truck joins it", by["cargo:c1"] && by["cargo:c1"].anchor === by.self]);
+  h.out.push(["cargo on an unknown vehicle is skipped", !by["cargo:c2"]]);
+  h.out.push(["other player keeps their own group and layer", by.p1.style === "player" && by.p1.group === "other" && by.p1.visible]);
+  h.out.push(["parked trailer follows the parked layer", by.x1.style === "parked" && !by.x1.visible]);
+  h.out.push(["unknown vehicle has no model (arrow/square fallback)", by.u1.e === null]);
+  const k = by.self.k;
+  h.out.push(["zoomed out: the group is enlarged", k > 3]);
+  h.out.push(["enlarged around the truck: trailer stays hitched", Math.abs(by.t1.Y - (400 + 9.5 * k)) < 1e-6 && by.t1.X === 200]);
+  h.out.push(["parked things are enlarged less", by.x1.k <= PARKED_MAX_K]);
+  const order = f.items.map((i) => i.id);
+  h.out.push(["trailer under truck under cargo", order.indexOf("t1") < order.indexOf("self") && order.indexOf("self") < order.indexOf("cargo:c1")]);
+  // a far-away parked trailer must not be hitched to us
+  trackFleet({ ...d, vehicles: [{ id: "t9", eastM: 0, northM: -40, headingDeg: 0, kind: "parked", model: "trailer_b" }] }, performance.now(), "k");
+  const f3 = buildFleet({ ...d, vehicles: [{ id: "t9", eastM: 0, northM: -40, headingDeg: 0, kind: "parked", model: "trailer_b" }] }, m, vp, pose, true);
+  h.out.push(["distant trailer is not hitched", !f3.items.find((i) => i.id === "t9").anchor]);
+  // zoomed in: true size
+  const f4 = buildFleet(d, m, { ...vp, s: 20 }, pose, true);
+  h.out.push(["zoomed in: true size", f4.items.find((i) => i.id === "self").k === 1]);
+  // stale: the player's truck is still drawn, everything else is hidden
+  const f5 = buildFleet(d, m, vp, pose, false);
+  h.out.push(["stale: only the player's own truck, faded", f5.items.length === 1 && f5.items[0].alpha < 1]);
+  h.out.push(["model names are validated before fetching", vmodel("../x") === null && vmodel("") === null]);
+`);
