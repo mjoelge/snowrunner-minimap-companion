@@ -17,7 +17,8 @@ What it shows:
 
 ## Install
 Download the build for your system from the latest [release](../../releases), unpack it anywhere and start it.
-A console window opens (close it to stop the app) and the map opens in your browser at http://127.0.0.1:8765/.
+The map opens in your browser. The launcher normally uses http://127.0.0.1:8765/ and picks a free port if
+that port is busy. The console shows the address. Close the console or press Ctrl+C to stop the app.
 Then start SnowRunner and drive: the map follows your truck. The first time you open a map, the app needs a
 little while to prepare it from your game files. Each player in a co-op session runs their own copy.
 
@@ -50,7 +51,7 @@ For example, run `./SnowrunnerMinimapCompanion --auto-update` on Linux or
 starts. The updater installs into TrailNav's data folder and preserves the previous install and its settings.
 Pass `--no-update-check` to skip the check.
 
-For maintainers, push a new version tag such as `v0.1.3` after pushing source changes or replacing
+For maintainers, push a new version tag such as `v0.1.4` after pushing source changes or replacing
 `satellite-pack.zip` on the `satellite-pack` release. GitHub Actions publishes the update after both platform
 builds pass their smoke checks. The initial pack contains The Lowland and Yellowrock National Forest in Maine.
 The companion generates relief maps for other areas.
