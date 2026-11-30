@@ -79,6 +79,21 @@ def discover(root: str) -> dict[str, str]:
     return out
 
 
+def display_names(root: str) -> dict[str, str]:
+    """Friendly map and region names from the map pack manifest."""
+    maps = _manifest(os.path.abspath(root)).get("maps")
+    if not isinstance(maps, dict):
+        return {}
+    names = {}
+    for level, entry in maps.items():
+        if LEVEL_RE.fullmatch(level) and isinstance(entry, dict):
+            name, region = entry.get("name"), entry.get("region")
+            if isinstance(name, str) and name.strip():
+                names[level] = " · ".join(value.strip() for value in (name, region)
+                                         if isinstance(value, str) and value.strip())
+    return names
+
+
 def pack_meta(path: str) -> dict:
     """Pack-level info and this map's entry for an image of a pack: {name, license, attribution, url, bounds}."""
     root = os.path.dirname(os.path.abspath(path))

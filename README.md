@@ -39,6 +39,22 @@ networks only). Your firewall may ask whether to allow network access for that.
 Tested so far with the Steam version (build 26218478) on Linux; the Windows build is new and not yet tested with
 the game.
 
+## Updates
+The repository and downloads are private. Sign in to GitHub with an account that has access to this repository.
+For update checks, install [GitHub CLI](https://cli.github.com/) and run `gh auth login` on the PC running
+the bridge. The companion checks for a new release on startup and prints the download link in its console.
+
+Pass `--auto-update` when starting the companion to download, verify and launch a newer build automatically.
+For example, run `./SnowrunnerMinimapCompanion --auto-update` on Linux or
+`.\SnowrunnerMinimapCompanion.exe --auto-update` in Windows PowerShell. Keep using that command on future
+starts. The updater installs into TrailNav's data folder and preserves the previous install and its settings.
+Pass `--no-update-check` to skip the check.
+
+For maintainers, push a new version tag such as `v0.1.1` after pushing source changes or replacing
+`satellite-pack.zip` on the `satellite-pack` release. GitHub Actions publishes the update after both platform
+builds pass their smoke checks. The initial pack contains The Lowland and Yellowrock National Forest in Maine.
+The companion generates relief maps for other areas.
+
 ## Run (development)
 ```bash
 cd bridge

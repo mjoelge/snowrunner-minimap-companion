@@ -1,0 +1,9 @@
+{
+  "name": "Own SnowRunner renders",
+  "license": "Own work",
+  "attribution": "Satellite renders: own Blender renders of SnowRunner level data",
+  "maps": {
+    "level_us_06_01": {"file": "level_us_06_01.jpg", "name": "The Lowland", "region": "Maine", "bounds": {"xMin": -1088.64, "xMax": 1088.64, "zMin": -1088.64, "zMax": 1088.64}},
+    "level_us_06_02": {"file": "level_us_06_02.jpg", "name": "Yellowrock National Forest", "region": "Maine", "bounds": {"xMin": -1088.64, "xMax": 1088.64, "zMin": -1088.64, "zMax": 1088.64}}
+  }
+}

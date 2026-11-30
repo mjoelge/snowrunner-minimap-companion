@@ -636,6 +636,8 @@ def run(a):
     host = "0.0.0.0" if a.lan else a.host
     sat_root = getattr(a, "satellite", None) or os.environ.get("TRAILNAV_SATELLITE") or sat_mod.default_pack_dir()
     satellite = sat_mod.discover(sat_root)
+    names = level_names(inst, txt) if inst else {}
+    names.update(sat_mod.display_names(sat_root))
     if satellite:
         print(f"Satellite maps: {len(satellite)} in {sat_root} "
               f"({len(set(satellite) & set(paks))} for installed levels; checked against the game on first use)")
@@ -644,11 +646,11 @@ def run(a):
         provider.reader.class_meshes = models.mesh_classes   # in-memory mesh name -> class
     app = create_app(provider, paks, a.port, a.lan, rate=a.rate, record=a.record,
                      display_path=os.path.join(data_dir(), "display.json"),
-                     names=level_names(inst, txt) if inst else {},
+                     names=names,
                      strings=string_table(txt) if txt else {},
                      satellite=satellite, ui=UIAssets(inst.paks_dir if inst else None),
                      objectives=Catalog(inst.paks_dir if inst else None, paks, full_strings(txt),
-                                        level_names(inst, txt) if inst else {}),
+                                        names),
                      models=models)
     print(f"TrailNav bridge: provider={provider.source} http://127.0.0.1:{a.port}/")
     if a.lan:

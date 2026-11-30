@@ -9,12 +9,15 @@ shown on the map whenever one of these maps is on screen.
 ## Layout
 ```
 satellite/
-  maps.json            name, license, attribution and the file of each map (see maps.example.json)
+  maps.json            name, license, attribution, map title, region and image file (see maps.example.json)
   level_us_01_01.webp  one image per level, named in maps.json (or simply named <level id>.<ext>)
   ...
 ```
 - Level ids are the game's level archive names, e.g. `level_us_01_01` (Black River) or `level_ru_05_01`
   (Factory Grounds).
+- Give each map a human-readable `name` and `region` in `maps.json`. TrailNav displays both in the map
+  header, for example `Factory Grounds · Don` or `The Lowland · Maine`. Image filenames remain internal
+  pack references and do not determine the displayed map title.
 - Formats: PNG, JPEG, WebP or TIFF (any size from 256 to 32768 px), or a tiled TIFF whose 256 px tiles are
   standalone WebP images (served at full resolution straight from the file).
 - Placement: by default the image must be a square covering the whole terrain: as wide as the terrain's longer

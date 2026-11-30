@@ -11,6 +11,8 @@ import webbrowser
 
 from trailnav.__main__ import main
 
+import updates
+
 PORT = 8765
 
 
@@ -27,6 +29,20 @@ def open_when_ready(port: int):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    auto_update = "--auto-update" in args
+    if auto_update:
+        args.remove("--auto-update")
+    if getattr(sys, "frozen", False) and sys.platform == "win32":
+        # Give external programs their own DLL search path.
+        import ctypes
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+    if "--no-update-check" in args:
+        args.remove("--no-update-check")
+    elif auto_update:
+        if updates.check(True, args):
+            sys.exit(0)
+    else:
+        threading.Thread(target=updates.check, args=(False, args), daemon=True).start()
     port = PORT
     if "--port" in args and args.index("--port") + 1 < len(args):
         port = int(args[args.index("--port") + 1])
