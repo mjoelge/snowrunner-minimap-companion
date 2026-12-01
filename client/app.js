@@ -533,6 +533,7 @@ function frame() {
     for (let i = pts.length - 1; i >= 0; i--) drawPin(...pts[i], i + 1, "#1aa6d9", "#bff0ff", 12);
   }
   drawMission(level, m, vp);
+  drawPinsAndPings(level, m, vp);
   // the player's truck with its trailer and cargo, on top
   drawFleet(fleet, "self");
   // compass needle: angle of north on screen
@@ -554,7 +555,6 @@ function updateScaleBar(m, vp) {
 
 function drawTruck(X, Y, ang, fresh) {
   ctx.save(); ctx.translate(X, Y); ctx.scale(UI, UI); ctx.rotate(ang);
-  ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fillStyle = "rgba(47,155,255,0.18)"; ctx.fill();
   ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(-11, 11); ctx.lineTo(-5, 0); ctx.lineTo(-11, -11); ctx.closePath();
   ctx.fillStyle = fresh ? "#2f9bff" : "#8a96a3"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke();
   ctx.restore();
@@ -894,6 +894,10 @@ canvas.addEventListener("pointerdown", (ev) => {
     gesture = { start: [ev.clientX, ev.clientY], moved: false };
     clearTimeout(longPress);
     gesture.t = performance.now();
+    if (!S.editGame && !OVERLAY) {
+      const g = gesture, at = [ev.clientX, ev.clientY];
+      longPress = setTimeout(() => { if (gesture === g && !g.moved && pointers.size === 1) { g.long = true; openPinMenu(...at); } }, LONG_PRESS_MS);
+    }
   } else { clearTimeout(longPress); gesture = { pinch: dist2(), mpp0: S.view.mpp, moved: true }; }
 });
 canvas.addEventListener("pointermove", (ev) => {
@@ -913,7 +917,7 @@ canvas.addEventListener("pointermove", (ev) => {
 const endPtr = (ev) => {
   if (ev.type === "pointerup" && S.editGame && gesture && !gesture.moved && !gesture.pinch && pointers.size === 1 &&
       performance.now() - gesture.t < 450) editTap(ev.clientX, ev.clientY);
-  else if (ev.type === "pointerup" && !S.editGame && !OVERLAY && gesture && !gesture.moved && !gesture.pinch && pointers.size === 1 &&
+  else if (ev.type === "pointerup" && !S.editGame && !OVERLAY && gesture && !gesture.moved && !gesture.pinch && !gesture.long && pointers.size === 1 &&
       performance.now() - gesture.t < 450) missionTap(ev.clientX, ev.clientY);
   pointers.delete(ev.pointerId); clearTimeout(longPress); if (!pointers.size) gesture = null;
 };
@@ -968,6 +972,79 @@ function editTap(X, Y) {
   saveRoute();
   if (navigator.vibrate) navigator.vibrate(20);
   updateEditBar();
+}
+// ------------------------------------------------------------------ pins and pings
+// Press and hold the map: "Pin location" stays (per map, on this device) until unpinned the same way; "Ping
+// location" flashes for 30 s.
+const LONG_PRESS_MS = 550, PING_MS = 30000, PIN_HIT_PX = 30, MAX_PINS = 100;
+S.pins = { level: null, list: [] };
+S.pings = [];                                          // {level, eastM, northM, until}
+function pinsFor(level) {
+  if (S.pins.level !== level) {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(`tn.pins.${level}`) || "[]"); } catch (_) {}
+    S.pins = { level, list: Array.isArray(list) ? list.filter((p) => Number.isFinite(p.eastM) && Number.isFinite(p.northM)) : [] };
+  }
+  return S.pins.list;
+}
+const savePins = () => safeStore(`tn.pins.${S.pins.level}`, JSON.stringify(S.pins.list));
+function pinAt(level, X, Y) {
+  return pinsFor(level).findIndex((p) => {
+    const [px, py] = pxToScreen(S.vp, ...toPx(S.m, p.eastM, p.northM));
+    return Math.hypot(px - X, py - 14 * UI - Y) < PIN_HIT_PX * UI || Math.hypot(px - X, py - Y) < PIN_HIT_PX * UI;
+  });
+}
+function openPinMenu(X, Y) {
+  const d = S.latest; if (!S.vp || !S.m || !d || !d.levelId) return;
+  const hit = pinAt(d.levelId, X, Y), [e, n] = fromPx(S.m, ...screenToPx(S.vp, X, Y));
+  S.pinMenu = { level: d.levelId, hit, e, n };
+  $("pin-title").textContent = hit >= 0 ? "Pinned location" : "Mark location";
+  $("pin-add").classList.toggle("hidden", hit >= 0); $("pin-remove").classList.toggle("hidden", hit < 0);
+  $("pinsheet").showModal ? $("pinsheet").showModal() : $("pinsheet").classList.remove("hidden");
+  if (navigator.vibrate) navigator.vibrate(30);
+}
+function closePinMenu() { if ($("pinsheet").close) $("pinsheet").close(); S.pinMenu = null; }
+function addPin() {
+  const m = S.pinMenu; if (!m) return;
+  const list = pinsFor(m.level);
+  if (list.length >= MAX_PINS) list.shift();
+  list.push({ eastM: m.e, northM: m.n }); savePins(); closePinMenu();
+}
+function removePin() {
+  const m = S.pinMenu; if (!m || m.hit < 0) return;
+  pinsFor(m.level).splice(m.hit, 1); savePins(); closePinMenu();
+}
+function addPing(level, e, n, now) {
+  S.pings = S.pings.filter((p) => p.until > now);
+  S.pings.push({ level, eastM: e, northM: n, until: now + PING_MS });
+}
+function pingHere() { const m = S.pinMenu; if (!m) return; addPing(m.level, m.e, m.n, performance.now()); closePinMenu(); }
+$("pin-add").onclick = addPin; $("pin-remove").onclick = removePin; $("pin-ping").onclick = pingHere; $("pin-cancel").onclick = closePinMenu;
+function drawPinsAndPings(level, m, vp) {
+  for (const p of pinsFor(level)) {
+    const [X, Y] = pxToScreen(vp, ...toPx(m, p.eastM, p.northM));
+    ctx.save(); ctx.translate(X, Y); ctx.scale(UI, UI);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.bezierCurveTo(-4, -8, -11, -11, -11, -17); ctx.arc(0, -17, 11, Math.PI, 0); ctx.bezierCurveTo(11, -11, 4, -8, 0, 0); ctx.closePath();
+    ctx.fillStyle = "#e0492f"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, -17, 4, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
+    ctx.restore();
+  }
+  const now = performance.now();
+  S.pings = S.pings.filter((p) => p.until > now);
+  for (const p of S.pings) {
+    if (p.level !== level) continue;
+    const [X, Y] = pxToScreen(vp, ...toPx(m, p.eastM, p.northM)), left = p.until - now, fade = Math.min(1, left / 4000);
+    ctx.save(); ctx.translate(X, Y); ctx.scale(UI, UI); ctx.globalAlpha = fade;
+    for (let i = 0; i < 3; i++) {
+      const u = ((now / 1200) + i / 3) % 1;
+      ctx.beginPath(); ctx.arc(0, 0, 8 + u * 30, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255,214,64,${(1 - u).toFixed(3)})`; ctx.lineWidth = 3; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fillStyle = "#ffd640"; ctx.strokeStyle = "#1b1f16"; ctx.lineWidth = 2; ctx.fill(); ctx.stroke();
+    ctx.font = "700 14px 'Barlow Condensed', system-ui"; ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(17,22,28,0.85)";
+    const secs = `${Math.ceil(left / 1000)} s`; ctx.strokeText(secs, 0, 24); ctx.fillStyle = "#ffe28a"; ctx.fillText(secs, 0, 24);
+    ctx.restore();
+  }
 }
 function gameRouteNow(d) {          // the in-game chain without pool points parked on its last point
   const r = (d && d.valid && Array.isArray(d.gameRoute)) ? d.gameRoute.slice() : [];

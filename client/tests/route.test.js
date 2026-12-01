@@ -59,6 +59,16 @@ require("./env")(`
   document.getElementById("trail-toggle").onclick();
   h.out.push(["trail switch stored", S.showTrail === false && localStorage.getItem("tn.trail") === "0"]);
   S.latest = g([]);
+  // 7) pins persist per map until unpinned; pings expire after 30 s
+  S.pinMenu = { level: L, hit: -1, e: 4, n: 5 }; addPin();
+  S.pins.level = null;
+  h.out.push(["pin stored per map and reloaded", pinsFor(L).length === 1 && pinsFor(L)[0].northM === 5 && pinsFor("level_other").length === 0]);
+  S.pinMenu = { level: L, hit: 0, e: 4, n: 5 }; pinsFor(L); removePin();
+  h.out.push(["unpin removes it", pinsFor(L).length === 0 && localStorage.getItem("tn.pins.level_test") === "[]"]);
+  addPing(L, 1, 1, 1000);
+  h.out.push(["ping lasts 30 s", S.pings.length === 1 && S.pings[0].until === 31000]);
+  addPing(L, 2, 2, 32000);
+  h.out.push(["expired pings are dropped", S.pings.length === 1 && S.pings[0].eastM === 2]);
   // 5) edit bar
   updateEditBar();
   h.out.push(["edit bar counts", document.getElementById("edit-text").textContent.startsWith("2 waypoints")]);

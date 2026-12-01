@@ -246,3 +246,5 @@ b.y { color:var(--accent); font-weight:700; }
 #btn-autozoom[aria-checked="false"] { color:var(--muted); }
 #editbar .row { padding:6px 0; }
 .overlay #btn-autozoom { display:none; }
+.pin-actions { display:flex; flex-direction:column; gap:8px; padding:8px 0; }
+.pin-actions .btn { min-height:48px; font:700 18px var(--display); text-transform:uppercase; border:1px solid var(--line); border-radius:6px; }

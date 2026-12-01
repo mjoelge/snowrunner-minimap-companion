@@ -78,6 +78,12 @@
   </div>
 </div>
 
+<dialog id="pinsheet" class="sheet" aria-labelledby="pin-title">
+  <div class="sheet-head"><h2 class="brush" id="pin-title">Mark location</h2><button id="pin-cancel" class="btn small-btn" aria-label="Close">✕</button></div>
+  <div class="pin-actions"><button id="pin-add" class="btn">Pin location</button><button id="pin-ping" class="btn">Ping location</button><button id="pin-remove" class="btn hidden">Unpin</button></div>
+  <p class="hint">Pins stay until you press and hold one and unpin it. Pings show for 30 seconds. Both are on this device only.</p>
+</dialog>
+
 <dialog id="pairsheet" class="sheet" aria-labelledby="pairsheet-title">
   <div class="sheet-head"><h2 class="brush" id="pairsheet-title">Connect your phone</h2><button id="pair-close" class="btn small-btn" aria-label="Close">✕</button></div>
   <div id="pair-body"></div>
