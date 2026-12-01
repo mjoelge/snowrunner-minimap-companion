@@ -92,7 +92,7 @@ button:disabled { opacity:.45; cursor:default; }
 .sheet-head { flex:none; padding:8px 0; }
 .sheet[open] { display:flex; flex-direction:column; overflow:hidden; }
 /* the list scrolls inside the sheet and fades out under the fixed title; bouncing never moves the sheet itself */
-.sheet-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch;
+.sheet-scroll { flex:0 1 auto; max-height:calc(70vh - 110px); max-height:calc(70dvh - 110px); overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch;
   -webkit-mask-image:linear-gradient(transparent,#000 14px); mask-image:linear-gradient(transparent,#000 14px); padding-top:14px; }
 .sheet-head h2 { margin:0; padding:6px 14px 4px; font:800 calc(23px * var(--ts))/1.1 var(--display);
   text-transform:uppercase; }
@@ -123,6 +123,7 @@ button.layer-row { width:100%; text-align:left; font-size:calc(14px * var(--ts))
   .bottom-hud { margin:0; max-width:370px; }
   .map-utilities { position:fixed; right:var(--right); bottom:var(--bottom); flex-direction:column; align-items:flex-end; }
   .sheet { max-height:calc(100% - var(--top) - var(--bottom)); }
+  .sheet-scroll { max-height:calc(100dvh - var(--top) - var(--bottom) - 110px); }
 }
 .overlay #map-head { padding:6px; gap:4px; background:none; }
 .overlay #top { justify-self:start; }
@@ -164,12 +165,6 @@ body:not(.overlay):has(#waiting:not(.hidden)) :is(#controls,#stats,#btn-compass,
   z-index:-1; background:#0b0f0cf2; pointer-events:none;
   -webkit-mask:var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat;
   mask:var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat; }
-/* a lighter torn rim just outside the dark fill gives the contrast: ragged, uneven, fading out on its own */
-.game-art .drive-dock::after,.game-art #guidance::after,.game-art .map-meta::after,.game-art #scalebar::after,
-.game-art .zoom::after,.game-art #btn-center::after,.game-art .sheet::after { content:""; position:absolute; inset:-7px;
-  z-index:-2; background:#e3e6d6; opacity:.5; pointer-events:none;
-  -webkit-mask:var(--torn) center/100% 100% no-repeat; mask:var(--torn) center/100% 100% no-repeat; }
-.game-art .sheet::after { inset:-4px; -webkit-mask:var(--sm); mask:var(--sm); }
 .sheet-scroll { scrollbar-width:thin; scrollbar-color:#5b6152 transparent; }
 .game-art { --torn:url(/ui/panel-wide.png); }
 .game-art .sheet::before { inset:0;
