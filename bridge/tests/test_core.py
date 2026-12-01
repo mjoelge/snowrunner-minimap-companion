@@ -328,3 +328,8 @@ def test_route_search_picks_the_array_at_the_truck_and_rediscovers_stale_slots(m
     assert r.route((0.0, 0.0, 0.0)) is None and r.route_slot == 0x1000     # tolerated briefly
     r.route_bad_since -= G.ROUTE_BAD_S + 1
     assert r.route((0.0, 0.0, 0.0)) is None and r.route_slot is None
+    # a cached slot that only ever reads empty is checked against a fresh search
+    r.route_slot, r.last_route_scan = 0x2000, -1e9
+    r._route_at = lambda slot, need_points=False: [] if slot == 0x2000 else [(1.0, 0.0, 1.0)]
+    r._data_qwords = lambda: (np.array([0x1000, 0x1008], np.uint64), np.array([0x5000, (3 << 32) | 3], np.uint64))
+    assert r.route((0.0, 0.0, 0.0)) == [(1.0, 0.0, 1.0)] and r.route_slot == 0x1000

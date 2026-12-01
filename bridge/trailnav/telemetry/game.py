@@ -525,6 +525,13 @@ class GameReader:
                 self.route_bad_since = 0.0
         else:
             self.route_bad_since = 0.0
+            if not pts and time.monotonic() - self.last_route_scan > 15:   # empty, or an unused look-alike?
+                self.last_route_scan = time.monotonic()
+                old = self.route_slot
+                found = self.find_route(near)                      # only replaces the slot if exactly one has points
+                if self.route_slot != old:
+                    self.log("route: " + " ".join(found))
+                    return self._route_at(self.route_slot)
         return pts
 
     # ------------------------------------------------------------------ vehicle identity
