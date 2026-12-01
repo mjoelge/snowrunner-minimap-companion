@@ -17,6 +17,7 @@ an unexpected file yields None and the client keeps its arrow.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 import struct
@@ -312,11 +313,15 @@ class VehicleModels:
                         info = sh.getinfo(self.meshes[entry["mesh"]])
                         if info.file_size <= MAX_MESH:
                             mesh = parse_landmark(sh.read(info))
+                            shift = self._landmark_shift(sh, entry, mesh)
+                            if shift:                # the map model's origin differs from the 3D model's
+                                mesh["pos"][:, 0] += shift
                             frame = self._body_frame(sh, entry)
                             if frame is not None:   # draw in the root body's frame: that is what the game reports
                                 mesh["pos"] = (mesh["pos"] - frame[3, :3]) @ frame[:3, :3].T
                             res = top_down(mesh, self.palette)
                             res.update(name=cls, kind=entry["kind"])
+                            res.update(self._joints(entry, frame, sh))
                 except (OSError, zipfile.BadZipFile, KeyError, MeshError, struct.error, ValueError):
                     res = None
             self.cache[cls] = res
@@ -336,6 +341,49 @@ class VehicleModels:
     def _body_frame(self, sh: zipfile.ZipFile, entry: dict) -> np.ndarray | None:
         head = self._mesh_head(sh, entry)
         return frame_matrix(head, entry.get("frame")) if head else None
+
+    def _landmark_shift(self, sh: zipfile.ZipFile, entry: dict, mesh: dict) -> float:
+        """Metres to move the map model forward so it lines up with the vehicle's 3D model (whose bones the game's
+        positions refer to). Most map models share the 3D model's origin; some (e.g. trailer_sideboard_2, 4.9 m)
+        don't. Compared by length-wise extent (mesh header bounding box): when front and rear agree they are averaged,
+        otherwise the 3D model has extra parts (ramps, booms) and the end that needs less correction is used."""
+        head = self._mesh_head(sh, entry)
+        if not head:
+            return 0.0
+        try:
+            xl = struct.unpack_from("<I", head, 0)[0]
+            bb = struct.unpack_from("<6f", head, 4 + xl + 8)
+        except struct.error:
+            return 0.0
+        if not all(math.isfinite(v) for v in bb) or not bb[0] < bb[3] or bb[3] - bb[0] > 60:
+            return 0.0
+        lo, hi = float(mesh["pos"][:, 0].min()), float(mesh["pos"][:, 0].max())
+        front, rear = bb[3] - hi, bb[0] - lo
+        d = (front + rear) / 2 if abs(front - rear) <= 0.6 else min(front, rear, key=abs)
+        return round(d, 3) if 0.15 < abs(d) < 25 else 0.0
+
+    def _joints(self, entry: dict, root, sh) -> dict:
+        """Where a trailer's front section swivels ("pivot") and where a truck tows ("hitch"), in metres in the
+        drawing's frame (forward, left), from the 3D mesh's bones. Lets the phone bend a drawbar towards the truck."""
+        head = self._mesh_head(sh, entry) if root is not None else None
+        if not head:
+            return {}
+        def at(bone):
+            m = frame_matrix(head, bone)
+            if m is None:
+                return None
+            p = (m[3, :3] - root[3, :3]) @ root[:3, :3].T
+            return [round(float(p[0]), 3), round(float(p[2]), 3)]
+        out = {}
+        if entry["kind"] == "trailer":
+            pivot = at("BoneFrontCart_cdt") or at("BoneHandle_cdt") or at("BoneDrawbar_cdt")
+            if pivot and abs(pivot[1]) < 0.1:          # a centred drawbar / front axle (semitrailers don't bend)
+                out["pivot"] = pivot
+        elif entry["kind"] == "truck":
+            hitch = at("BoneHitch_cdt")
+            if hitch:
+                out["hitch"] = hitch
+        return out
 
     def body_bones(self, cls: str) -> dict[str, tuple[float, float, float]]:
         """Where each physics body of a vehicle sits, in metres in the ROOT body's frame (which the drawings use):

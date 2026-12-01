@@ -54,4 +54,22 @@ require("./env")(`
   h.out.push(["origin offset carried to the item", fO.items.find((i) => i.id === "self").o[0] === -4]);
   h.out.push(["hitch found from the shifted truck rear", !!fO.items.find((i) => i.id === "t2").anchor]);
   h.out.push(["absurd origins are ignored", validOrigin([1e9, 0])[0] === 0 && validOrigin(null)[1] === 0]);
+  // live sample (Black River): Mack M917 (reported at its cab, 4.765 m ahead of the chassis) towing
+  // trailer_flatbed_ramps_4 through a ~70 degree turn. The bent drawbar must end at the truck's hitch.
+  S.models.set("mack_defense_m917", { state: "ok", sprites: new Map(), m: { name: "m917", kind: "truck",
+    bounds: [-2.19, 6.98, -1.27, 1.29], hitch: [-2.155, 0], colors: ["#888"], tris: [[0, 0, 0, 100, 0, 0, 100]] } });
+  S.models.set("trailer_flatbed_ramps_4", { state: "ok", sprites: new Map(), m: { name: "ramps", kind: "trailer",
+    bounds: [-2.95, 11.78, -1.29, 1.29], pivot: [8.285, 0], colors: ["#888"], tris: [[0, 0, 0, 100, 0, 0, 100]] } });
+  const live = { valid: true, truckModel: "mack_defense_m917", truckOrigin: [-4.765, 0], cargo: [],
+    vehicles: [{ id: "r4", eastM: 264.5, northM: -529.8, headingDeg: 26, kind: "parked", model: "trailer_flatbed_ramps_4" }] };
+  const lp = { e: 277.2, n: -522.4, h: 98 };
+  trackFleet(live, performance.now(), "k2");
+  const fl = buildFleet(live, m, { ...vp, s: 20, C: [0, 0], pc: [0, 0] }, lp, true);
+  const tr4 = fl.items.find((i) => i.id === "r4");
+  h.out.push(["sharp turn: trailer still hitched", !!tr4.anchor]);
+  const bd = tr4.bend, at = (p, hh, f, l) => [p.e + f * Math.sin(rad(hh)) - l * Math.cos(rad(hh)), p.n + f * Math.cos(rad(hh)) + l * Math.sin(rad(hh))];
+  const piv = at({ e: 264.5, n: -529.8 }, 26, 8.285, 0), len = (11.78 - 8.285) * bd.scale;
+  const tip = [piv[0] + len * Math.sin(rad(26 - bd.angle)), piv[1] + len * Math.cos(rad(26 - bd.angle))];
+  const hitchW = at(lp, 98, -2.155 - 4.765, 0);
+  h.out.push(["bent drawbar ends at the truck's hitch", Math.hypot(tip[0] - hitchW[0], tip[1] - hitchW[1]) < 0.05]);
 `);

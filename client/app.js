@@ -536,7 +536,7 @@ function drawParked(X, Y) {
 // Trucks, trailers and cargo are drawn like on the in-game map: the game's low-poly "landmark" model of that exact
 // vehicle, seen from above (bridge /api/v1/models/<class>, built from the player's own install). Until a drawing
 // is known (or when the game doesn't say which vehicle it is) the old arrow / square is drawn instead.
-const MODEL_REV = 2;            // bump when the bridge's drawings change (they are cached for an hour)
+const MODEL_REV = 3;            // bump when the bridge's drawings change (they are cached for an hour)
 const MIN_TRUCK_PX = 30, VEH_REF_M = 7, PARKED_MAX_K = 3, PARKED_MIN_PX = 9, HITCH_M = 2.5;
 function segDist(p, a, b) {            // metres from point p to segment a-b (east/north pairs)
   const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
@@ -578,8 +578,8 @@ function screenDir(vp, m, hdg) {
   return [x / n, y / n];
 }
 // Sprite: the model's forward axis along +X, its left side towards -Y; ppm device px per metre (power of two).
-function modelSprite(e, ppm, style) {
-  const key = ppm + style;
+function modelSprite(e, ppm, style, part) {
+  const key = ppm + style + (part || "");
   let sp = e.sprites.get(key);
   if (sp) return sp;
   const m = e.m, [x0, x1, y0, y1] = m.bounds, pad = 3;
@@ -589,10 +589,14 @@ function modelSprite(e, ppm, style) {
   const px = (x) => pad + (x / 100 - x0) * ppm, py = (y) => pad + (y1 - y / 100) * ppm;
   const path = (t) => { g.beginPath(); g.moveTo(px(t[1]), py(t[2])); g.lineTo(px(t[3]), py(t[4])); g.lineTo(px(t[5]), py(t[6])); g.closePath(); };
   g.lineJoin = "round";
+  // part: "body" / "front" split a trailer at its swivel point (pivot) so its drawbar can turn towards the truck
+  const cut = Array.isArray(m.pivot) ? m.pivot[0] * 100 : null;
+  const tris = !part || cut === null ? m.tris
+    : m.tris.filter((t) => ((t[1] + t[3] + t[5]) / 3 > cut) === (part === "front"));
   g.strokeStyle = OUTLINE[style] || OUTLINE.parked; g.lineWidth = style === "parked" ? 2 : 3.5;
-  for (const t of m.tris) { path(t); g.stroke(); }                 // outline: the silhouette, stroked wide underneath
+  for (const t of tris) { path(t); g.stroke(); }                   // outline: the silhouette, stroked wide underneath
   g.lineWidth = 0.8;
-  for (const t of m.tris) { path(t); g.fillStyle = g.strokeStyle = m.colors[t[0]] || "#888"; g.fill(); g.stroke(); }
+  for (const t of tris) { path(t); g.fillStyle = g.strokeStyle = m.colors[t[0]] || "#888"; g.fill(); g.stroke(); }
   sp = { c, ox: pad - x0 * ppm, oy: pad + y1 * ppm };
   if (e.sprites.size > 12) e.sprites.clear();
   e.sprites.set(key, sp);
@@ -600,10 +604,11 @@ function modelSprite(e, ppm, style) {
 }
 // Draw model e at screen (X, Y), heading hdg, enlarged k times. o = [forward, left] metres from the reported
 // position to the drawing's origin (the game reports some trucks at their cab body, not the chassis).
-function drawModel(e, X, Y, hdg, m, vp, k, style, alpha, o) {
+function drawModel(e, X, Y, hdg, m, vp, k, style, alpha, o, bend) {
   const cssPerM = (vp.s / m.metersPerPx) * k;
   const ppm = Math.min(64, Math.max(2, 2 ** Math.ceil(Math.log2(cssPerM * S.dpr))));
-  const sp = modelSprite(e, ppm, style);
+  const bent = bend && Array.isArray(e.m.pivot);
+  const sp = modelSprite(e, ppm, style, bent ? "body" : null);
   const f = screenDir(vp, m, hdg), r = screenDir(vp, m, hdg + 90), sc = (cssPerM * S.dpr) / ppm, D = S.dpr;
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -611,6 +616,13 @@ function drawModel(e, X, Y, hdg, m, vp, k, style, alpha, o) {
   ctx.imageSmoothingEnabled = true;
   const [of, ol] = validOrigin(o);
   ctx.drawImage(sp.c, -sp.ox + of * ppm, -sp.oy - ol * ppm);   // sprite: +X forward, -Y left
+  if (bent) {                                 // drawbar / front axle swung (and stretched) to meet the truck's hitch
+    const fp = modelSprite(e, ppm, style, "front"), [px, pl] = e.m.pivot;
+    ctx.translate((of + px) * ppm, -(ol + pl) * ppm);
+    ctx.rotate(-rad(bend.angle));
+    ctx.scale(bend.scale, 1);
+    ctx.drawImage(fp.c, -fp.ox - px * ppm, -fp.oy + pl * ppm);
+  }
   ctx.restore();
 }
 // Everything to draw this frame. Trailers next to a truck and cargo on a vehicle join that vehicle's group, and a
@@ -648,10 +660,15 @@ function buildFleet(d, m, vp, pose, fresh) {
       const a = tr.id === "self" ? pose : interpPose(S.fleetSamples.get("v:" + tr.id));
       if (!a || Math.abs(angDiff(a.h, b.h)) > 120) continue;
       const [x0, x1] = tr.e.m.bounds, rear = along(a, tr.e, x0 + tr.o[0]), mid = along(a, tr.e, (x0 + x1) / 2 + tr.o[0]);
-      const dist = segDist(front, rear, mid);
+      let dist = segDist(front, rear, mid);
+      const bend = drawbarBend(t, b, tr, a);            // a swivelling drawbar reaches the truck even in tight turns
+      if (bend && bend.scale > 0.6 && bend.scale < 1.6 && Math.abs(bend.angle) < 75) dist = Math.min(dist, HITCH_M);
       if (dist <= HITCH_M && dist < bd) { best = tr; bd = dist; }
     }
-    if (best) { t.anchor = best; t.style = best.style; t.alpha = best.alpha; }
+    if (best) {
+      t.anchor = best; t.style = best.style; t.alpha = best.alpha;
+      t.bend = drawbarBend(t, b, best, best.id === "self" ? pose : interpPose(S.fleetSamples.get("v:" + best.id)));
+    }
   }
   if (live && Array.isArray(d.cargo)) {
     for (const c of d.cargo) {
@@ -673,6 +690,20 @@ function buildFleet(d, m, vp, pose, fresh) {
   items.sort((a, b) => rank[a.style] - rank[b.style] || (kr[a.kind] ?? 1) - (kr[b.kind] ?? 1));
   return { items, m, vp, cssPerM };
 }
+// Angle (deg, + = towards the trailer's left) and stretch that make a hitched trailer's drawbar end at the truck's
+// hitch, or null when the trailer has no swivelling front (semitrailers) or the geometry is implausible.
+function drawbarBend(t, b, tr, a) {
+  if (!a || !Array.isArray(t.e.m.pivot)) return null;
+  const at = (p, h, f, l) => [p.e + f * Math.sin(rad(h)) - l * Math.cos(rad(h)), p.n + f * Math.cos(rad(h)) + l * Math.sin(rad(h))];
+  const hit = Array.isArray(tr.e.m.hitch) ? tr.e.m.hitch : [tr.e.m.bounds[0], 0];
+  const H = at(a, a.h, hit[0] + tr.o[0], hit[1] + tr.o[1]);
+  const P = at(b, b.h, t.e.m.pivot[0] + t.o[0], t.e.m.pivot[1] + t.o[1]);
+  const L = Math.hypot(H[0] - P[0], H[1] - P[1]), drawn = t.e.m.bounds[1] - t.e.m.pivot[0];
+  if (!(L > 0.2 && L < 12 && drawn > 0.2)) return null;
+  const bearing = Math.atan2(H[0] - P[0], H[1] - P[1]) * 180 / Math.PI;
+  const angle = Math.max(-75, Math.min(75, angDiff(bearing, b.h)));
+  return { angle, scale: Math.max(0.6, Math.min(1.6, L / drawn)) };
+}
 function drawFleet(fleet, group) {
   const { items, m, vp, cssPerM } = fleet;
   for (const it of items) {
@@ -687,7 +718,7 @@ function drawFleet(fleet, group) {
       ctx.fillStyle = "rgba(47,155,255,0.2)"; ctx.fill();
     }
     if (it.e && !(it.style === "parked" && modelLen(it.e) * cssPerM * it.k < PARKED_MIN_PX)) {
-      drawModel(it.e, it.X, it.Y, it.h, m, vp, it.k, it.style, it.alpha, it.o);
+      drawModel(it.e, it.X, it.Y, it.h, m, vp, it.k, it.style, it.alpha, it.o, it.bend);
     } else if (it.kind !== "cargo") {
       if (it.style === "self") drawTruck(it.X, it.Y, ang, it.alpha === 1);
       else if (it.style === "player") drawPlayer(it.X, it.Y, ang, null);
