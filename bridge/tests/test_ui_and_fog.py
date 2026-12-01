@@ -113,3 +113,11 @@ def test_watchtowers_always_shown_and_route_not_fogged(monkeypatch, tmp_path):
     hub = app.state.hub
     msg = hub.build_msg()
     assert msg["gameRoute"] == [{"eastM": 9e3, "northM": 9e3}]            # in unexplored land, still sent
+
+
+def test_state_carries_the_page_version(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
+    from trailnav.api import server
+    v = server.client_version()
+    assert len(v) == 16 and server.client_version(str(tmp_path)) != v
+    assert server.create_app(MockProvider(level="level_tx"), {}, 8765, lan=False).state.hub.build_msg()["clientVersion"] == v

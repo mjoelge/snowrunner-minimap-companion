@@ -9,6 +9,7 @@ Security model (see docs/architecture.md):
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -167,6 +168,19 @@ def poi_shown(level: str, p: dict, fog, progress, local_progress: bool) -> bool:
     return fog.value(p["x"], p["z"]) == 255 and progress.allows(level, p, local_progress)
 
 
+def client_version(client_dir: str = CLIENT_DIR) -> str:
+    """Fingerprint of the phone page's files, so an open page reloads itself after an update (an old page talking to a
+    newer bridge could draw things wrongly, e.g. without the fog layer)."""
+    h = hashlib.blake2s(digest_size=8)
+    for name in ("index.html", "app.js", "style.css"):
+        try:
+            with open(os.path.join(client_dir, name), "rb") as f:
+                h.update(f.read())
+        except OSError:
+            h.update(name.encode())
+    return h.hexdigest()
+
+
 def public_manifest(m: dict) -> dict:
     """Manifest with an affine public(east,north) -> pixel (at maxZoom) transform."""
     (m00, m01), (m10, m11) = game_mod.RAW_TO_PUBLIC
@@ -202,6 +216,7 @@ class Hub:
         self.names: dict[str, str] = {}
         self.display: DisplayState | None = None
 
+        self.client_version = client_version()
         self.fog = COVERED
         self.fog_level = None
         self._fog_png: tuple[str, bytes | None] | None = None
@@ -236,7 +251,7 @@ class Hub:
         now = time.monotonic()
         self.seq += 1
         d = st.to_wire()
-        d.update(type="state", schemaVersion=SCHEMA, seq=self.seq,
+        d.update(type="state", schemaVersion=SCHEMA, seq=self.seq, clientVersion=self.client_version,
                  ageMs=int((now - st.capturedMono) * 1000))
         if self.display:
             snap = self.display.snapshot()

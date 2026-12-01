@@ -72,4 +72,12 @@ require("./env")(`
   // 5) edit bar
   updateEditBar();
   h.out.push(["edit bar counts", document.getElementById("edit-text").textContent.startsWith("2 waypoints")]);
+  // 8) an updated bridge makes the open page reload itself (once)
+  let reloads = 0; location.reload = () => { reloads++; };
+  const vm1 = Object.assign(st(0, 0), { clientVersion: "a" });
+  onState(vm1); onState(vm1);
+  h.out.push(["same version: no reload", reloads === 0]);
+  onState(Object.assign(st(0, 0), { clientVersion: "b" }));
+  h.out.push(["new version: reload", reloads === 1]);
+  S.clientVersion = null;
 `);

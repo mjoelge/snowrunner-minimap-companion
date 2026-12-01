@@ -181,6 +181,10 @@ function onDisplay(d) {
 }
 
 function onState(d) {
+  if (d.clientVersion) {                              // the bridge was updated while this page was open: reload it
+    if (!S.clientVersion) S.clientVersion = d.clientVersion;
+    else if (S.clientVersion !== d.clientVersion) { location.reload(); return; }
+  }
   const previousLevel = S.latest && S.latest.levelId;
   S.latest = d;
   if (S.display && d.displayRevision !== S.display.revision) api("/display").then(onDisplay).catch(() => {});
@@ -462,7 +466,8 @@ function drawFog(level, m, vp) {
   const [x, y, w, h] = draw(layers, 1);
   if (t < 1) draw(F.prev, 1 - t);                                  // the old fog fades away over the new one
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#000";
-  ctx.beginPath(); ctx.rect(0, 0, m.widthPx, m.heightPx); ctx.rect(x, y, w, h); ctx.fill("evenodd");   // outside the grid
+  const o = 3 / vp.s;                                              // overlap both edges: no hairline seams
+  ctx.beginPath(); ctx.rect(-o, -o, m.widthPx + 2 * o, m.heightPx + 2 * o); ctx.rect(x + o, y + o, w - 2 * o, h - 2 * o); ctx.fill("evenodd");   // outside the grid
   ctx.restore();
 }
 
