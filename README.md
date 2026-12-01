@@ -51,7 +51,7 @@ For example, run `./SnowrunnerMinimapCompanion --auto-update` on Linux or
 starts. The updater installs into TrailNav's data folder and preserves the previous install and its settings.
 Pass `--no-update-check` to skip the check.
 
-For maintainers, push a new version tag such as `v0.1.4` after pushing source changes or replacing
+For maintainers, push a new version tag such as `v0.1.5` after pushing source changes or replacing
 `satellite-pack.zip` on the `satellite-pack` release. GitHub Actions publishes the update after both platform
 builds pass their smoke checks. The initial pack contains The Lowland and Yellowrock National Forest in Maine.
 The companion generates relief maps for other areas.
