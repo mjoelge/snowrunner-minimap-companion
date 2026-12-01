@@ -187,7 +187,8 @@ function onState(d) {
   if (S.display && d.pcMinimapConnected !== S.display.pcMinimapHost.connected) {
     S.display.pcMinimapHost.connected = d.pcMinimapConnected; renderPcSheet();
   }
-  if (d.levelId && d.map && d.map.state === "ready") { ensureManifest(d.levelId, d.map.mapRevision); ensurePois(d.levelId, d.map.mapRevision); }
+  if (d.levelId && d.map && d.map.state === "ready") { ensureManifest(d.levelId, d.map.mapRevision); ensurePois(d.levelId, d.poiRevision || d.map.mapRevision); }
+  ensureFog(d);
   if (d.levelId && d.objectivesRevision && !OVERLAY) ensureObjectives(d.levelId, d.objectivesRevision);
   if (d.levelId !== previousLevel) updateMissionCard();
   if (S.editGame && d.levelId !== previousLevel) updateEditBar();
@@ -200,6 +201,7 @@ function onState(d) {
   if (prev && (prev.key !== key || Math.hypot(prev.e - p.eastM, prev.n - p.northM) > MAX_INTERP_JUMP_M)) S.samples = [];
   S.samples.push({ t: now, e: p.eastM, n: p.northM, h: p.headingDeg, key });
   checkArrival(d.levelId, p.eastM, p.northM);
+  revealAround(d, p.eastM, p.northM);
   trackFleet(d, now, key);
   if (S.samples.length > 20) S.samples.shift();
   // trail (reset on level / truck / session change)
@@ -214,8 +216,8 @@ function onState(d) {
   }
 }
 
-// Fog changes give the map a new revision. The current manifest / markers stay in use until the new ones
-// have arrived (no blank frame), and tiles cross-fade from the old revision (see drawTiles).
+// Fog changes give the markers a new revision. The current manifest / markers stay in use until the new ones
+// have arrived (no blank frame); the fog itself is a separate layer (see the fog section).
 const reloading = new Set();
 function refresh(store, kind, level, rev, retryMs) {
   const cur = store[level], key = kind + "|" + level;
@@ -380,6 +382,90 @@ function drawTiles(level, m, vp) {
   ctx.restore();
 }
 
+// ------------------------------------------------------------------ fog of war
+// The bridge sends the game's fog as a small image (255 clear, 128 dim, 0 black); the phone draws it over the map,
+// smoothed. Ground within REVEAL_M of the truck is cleared at once, so the truck never drives into fog while the
+// game's own update is on its way; the new fog then fades in.
+const REVEAL_M = 35, FOG_FADE_MS = 500, DIM_BLACK = 0.52;
+S.fog = { level: null, want: null, cur: null, prev: null, at: 0, reveals: [], loading: false };
+function fogLayers(img, geo) {                        // -> {black, gray, geo} canvases at grid resolution
+  const [w, h] = geo.size, mk = () => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
+  const src = mk(), sg = src.getContext("2d"); sg.drawImage(img, 0, 0, w, h);
+  const px = sg.getImageData(0, 0, w, h).data, black = mk(), gray = mk();
+  const bg = black.getContext("2d"), gg = gray.getContext("2d"), bd = bg.createImageData(w, h), gd = gg.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const v = px[4 * i], j = 4 * i, t = Math.min(1, v / 128);          // 0 black .. 128 dim .. 255 clear
+    bd.data[j + 3] = v >= 128 ? Math.round(255 * DIM_BLACK * (255 - v) / 127) : Math.round(255 * (1 - t * (1 - DIM_BLACK)));
+    gd.data[j] = gd.data[j + 1] = gd.data[j + 2] = 128;
+    gd.data[j + 3] = v >= 128 ? Math.round(255 * (255 - v) / 127) : 255;
+  }
+  bg.putImageData(bd, 0, 0); gg.putImageData(gd, 0, 0);
+  return { black, gray, geo };
+}
+function ensureFog(d) {
+  const F = S.fog, f = d && d.source === "live" && d.levelId ? d.fog : null;
+  if (!f) { if (d && d.levelId !== F.level) Object.assign(F, { level: d.levelId || null, want: null, cur: null, prev: null, reveals: [] }); return; }
+  if (d.levelId !== F.level) Object.assign(F, { level: d.levelId, want: null, cur: null, prev: null, reveals: [] });
+  F.want = f.revision;
+  if (!f.size || F.loading || (F.cur && F.cur.rev === f.revision)) return;
+  F.loading = true;
+  const img = new Image(), level = d.levelId;
+  img.onload = () => {
+    F.loading = false;
+    if (F.level !== level) return;
+    const layers = fogLayers(img, f); layers.rev = f.revision;
+    for (const r of F.reveals) punchHole(layers, r[0], r[1]);      // keep what the truck already revealed
+    F.prev = F.cur; F.cur = layers; F.at = performance.now();
+  };
+  img.onerror = () => { F.loading = false; };
+  img.src = `${API}/maps/${level}/fog?rev=${encodeURIComponent(f.revision)}`;
+}
+function punchHole(layers, e, n) {
+  const m = S.manifests[S.fog.level];
+  if (!m || typeof m !== "object") return;
+  const [px, py] = toPx(m, e, n), g = layers.geo;
+  const x = (px - g.originPx[0]) / g.cellPx[0], y = (py - g.originPx[1]) / g.cellPx[1];
+  const r = REVEAL_M / m.metersPerPx / g.cellPx[0];
+  for (const c of [layers.black, layers.gray]) {
+    const ctx2 = c.getContext("2d");
+    ctx2.save(); ctx2.globalCompositeOperation = "destination-out";
+    const grad = ctx2.createRadialGradient(x, y, r * 0.65, x, y, r);
+    grad.addColorStop(0, "rgba(0,0,0,1)"); grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx2.fillStyle = grad; ctx2.beginPath(); ctx2.arc(x, y, r, 0, Math.PI * 2); ctx2.fill(); ctx2.restore();
+  }
+}
+function revealAround(d, e, n) {
+  const F = S.fog;
+  if (!d || d.source !== "live" || !F.cur || F.level !== d.levelId || !d.map || d.map.exploration !== "ready") return;
+  const last = F.reveals[F.reveals.length - 1];
+  if (last && Math.hypot(last[0] - e, last[1] - n) < 4) return;
+  F.reveals.push([e, n]); if (F.reveals.length > 600) F.reveals.shift();
+  punchHole(F.cur, e, n);
+}
+function drawFog(level, m, vp) {
+  const d = S.latest;
+  if (!d || d.source !== "live" || d.levelId !== level || !d.fog) return;
+  const F = S.fog, layers = F.level === level ? F.cur : null;
+  ctx.save();
+  ctx.translate(vp.C[0], vp.C[1]); ctx.transform(vp.L[0], vp.L[2], vp.L[1], vp.L[3], 0, 0); ctx.translate(-vp.pc[0], -vp.pc[1]);
+  ctx.imageSmoothingEnabled = true;
+  if (!layers || d.fog.revision === "covered") {                    // nothing known to be explored yet
+    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, m.widthPx, m.heightPx); ctx.restore(); return;
+  }
+  const t = F.prev ? Math.min(1, (performance.now() - F.at) / FOG_FADE_MS) : 1;
+  const draw = (l, alpha) => {
+    const g = l.geo, w = g.size[0] * g.cellPx[0], h = g.size[1] * g.cellPx[1], [x, y] = g.originPx;
+    ctx.globalAlpha = alpha; ctx.globalCompositeOperation = "saturation"; ctx.drawImage(l.gray, x, y, w, h);
+    ctx.globalCompositeOperation = "source-over"; ctx.drawImage(l.black, x, y, w, h);
+    return [x, y, w, h];
+  };
+  const [x, y, w, h] = draw(layers, 1);
+  if (t < 1) draw(F.prev, 1 - t);                                  // the old fog fades away over the new one
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#000";
+  ctx.beginPath(); ctx.rect(0, 0, m.widthPx, m.heightPx); ctx.rect(x, y, w, h); ctx.fill("evenodd");   // outside the grid
+  ctx.restore();
+}
+
 // ------------------------------------------------------------------ frame
 function frame() {
   requestAnimationFrame(frame);
@@ -403,6 +489,7 @@ function frame() {
   updateCamera(pose, now);
   const vp = viewParams(m, pose);
   drawTiles(level, m, vp);
+  drawFog(level, m, vp);
   // trail
   if (S.showTrail && S.trail.length > 1) {
     ctx.beginPath();

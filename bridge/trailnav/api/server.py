@@ -190,6 +190,7 @@ class Hub:
 
         self.fog = COVERED
         self.fog_level = None
+        self._fog_png: tuple[str, bytes | None] | None = None
         self.local_progress = False
         steam_id = local_steam_id() if provider.source == "live" else None
         found = save_dir(steam_id) if provider.source == "live" else None
@@ -200,11 +201,18 @@ class Hub:
     def exploration(self, level):
         return self.fog if level == self.fog_level else COVERED
 
-    def revision(self, level, base):
+    def poi_revision(self, level, base):
+        """Markers change with the fog and the save; map tiles only with the map itself (so they stay cached)."""
         if self.provider.source != "live":
             return base
         progress = self.progress.revision if self.local_progress else "session"
         return f"{base}-fog-{self.exploration(level).revision}-{progress}"
+
+    def fog_png(self, level) -> tuple[str, bytes | None]:
+        fog = self.exploration(level)
+        if self._fog_png is None or self._fog_png[0] != fog.revision:
+            self._fog_png = (fog.revision, fog.display())
+        return self._fog_png
 
     def display_name(self, level: str) -> str | None:
         return self.names.get(level) or self.names.get(re.sub(r"_(new|crop)$", "", level))
@@ -251,9 +259,13 @@ class Hub:
             d["levelName"] = self.display_name(st.levelId)
             d["map"] = self.maps.public(st.levelId)
             if d["map"]["state"] == "ready":
-                d["mapRevision"] = d["map"]["mapRevision"] = self.revision(st.levelId, d["map"]["mapRevision"])
+                d["mapRevision"] = d["map"]["mapRevision"]
+                d["poiRevision"] = self.poi_revision(st.levelId, d["mapRevision"])
                 if st.source == "live":
                     d["map"]["exploration"] = "ready" if self.fog.grid else "waiting"
+                    fog = self.exploration(st.levelId)
+                    m = self.maps.get(st.levelId).get("manifest")
+                    d["fog"] = {"revision": fog.revision, **(fog.geometry(m) or {})} if m else {"revision": "covered"}
             # clients refetch the objective list when the save (or whose session it is) changes
             d["objectivesRevision"] = (f"{st.levelId}-{self.saves.revision if self.local_progress else 'session'}"
                                        if st.source == "live" else f"{st.levelId}-demo")
@@ -493,7 +505,6 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
     async def manifest(level: str, request: Request):
         require(request)
         meta = public_manifest(map_dir(level)[1])
-        meta["mapRevision"] = hub.revision(level, meta["mapRevision"])
         return JSONResponse(meta, headers={"Cache-Control": "no-store"})
 
     native_tiles: dict[str, sat_mod.TiffTiles] = {}
@@ -520,17 +531,22 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
                 data = await asyncio.to_thread(t.raw, x, y)
             except (IndexError, OSError, sat_mod.SatelliteError):
                 raise HTTPException(404)
-            if provider.source == "live":
-                masked = await asyncio.to_thread(hub.exploration(level).tile, io.BytesIO(data), m, z, x, y)
-                return Response(masked, media_type="image/webp", headers={"Cache-Control": "no-store"})
             return Response(data, media_type=media, headers={"Cache-Control": cc})
         p = os.path.join(d, "tiles", str(z), f"{x}_{y}.{m['tileFormat']}")
         if not os.path.isfile(p):
             raise HTTPException(404)
-        if provider.source == "live":
-            masked = await asyncio.to_thread(hub.exploration(level).tile, p, m, z, x, y)
-            return Response(masked, media_type="image/webp", headers={"Cache-Control": "no-store"})
         return FileResponse(p, media_type=media, headers={"Cache-Control": cc})
+
+    @app.get("/api/v1/maps/{level}/fog")
+    def fog_image(level: str, request: Request):
+        """The fog layer of the live map (see Exploration.display); 204 while it covers everything."""
+        require(request)
+        if not LEVEL_ID_RE.match(level):
+            raise HTTPException(404)
+        rev, png = hub.fog_png(level)
+        if png is None:
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        return Response(png, media_type="image/png", headers={"Cache-Control": "no-store", "X-Fog-Revision": rev})
 
     poi_cache: dict[str, list] = {}
 
@@ -552,7 +568,7 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
                 "eastM": round(m00 * p["x"] + m01 * p["z"], 2),
                 "northM": round(m10 * p["x"] + m11 * p["z"], 2)} for p in poi_cache[key]
                if provider.source != "live" or poi_shown(level, p, fog, hub.progress, hub.local_progress)]
-        return JSONResponse({"levelId": level, "mapRevision": hub.revision(level, m["mapRevision"]),
+        return JSONResponse({"levelId": level, "mapRevision": hub.poi_revision(level, m["mapRevision"]),
                              "categories": CATEGORY_ORDER, "pois": out}, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/v1/objectives/{level}")

@@ -1,4 +1,4 @@
-"""Project the game's exploration grid (rows increase with raw world z) onto north-up tiles."""
+"""The game's exploration grid (rows increase with raw world z) as the map's fog layer."""
 from __future__ import annotations
 
 import hashlib
@@ -7,7 +7,12 @@ import math
 import struct
 from dataclasses import dataclass
 
-from PIL import Image, ImageOps
+import numpy as np
+from PIL import Image, ImageFilter
+
+
+DIM_CELLS = 30
+EDGE_BLUR = 1.4          # cells (about 5 m): soft fog edges instead of stair steps
 
 
 @dataclass(frozen=True)
@@ -34,26 +39,36 @@ class Exploration:
         j = math.floor((z - oz) * self.grid.height / sz)
         return self.grid.getpixel((i, j)) if 0 <= i < self.grid.width and 0 <= j < self.grid.height else 0
 
-    def tile(self, source, manifest, zoom, tx, ty):
-        with Image.open(source) as terrain:
-            terrain = terrain.convert("RGB")
-        dark = Image.new("RGB", terrain.size)
-        if self.grid is not None:
-            ox, oz, sx, sz = self.bounds
-            fx, fz = self.grid.width / sx, self.grid.height / sz
-            step = manifest["metersPerPx"] * 2 ** (manifest["maxZoom"] - zoom)
-            edge = manifest["tileSizePx"] * step
-            left = manifest["rawBounds"]["xMin"] + tx * edge
-            top = manifest["rawBounds"]["zMax"] - ty * edge
-            mask = self.grid.transform(terrain.size, Image.Transform.AFFINE,
-                                       (step*fx, 0, (left-ox)*fx, 0, -step*fz, (top-oz)*fz),
-                                       Image.Resampling.NEAREST, fillcolor=0)
-            fringe = ImageOps.grayscale(terrain).point(lambda v: v * .48).convert("RGB")
-            dark.paste(fringe, mask=mask.point(lambda v: 255 if v >= 128 else 0))
-            dark.paste(terrain, mask=mask.point(lambda v: 255 if v == 255 else 0))
-        out = io.BytesIO()
-        dark.save(out, format="WEBP", quality=88)
-        return out.getvalue()
+    def display(self) -> bytes | None:
+        """PNG of what the map shows, north-up, one pixel per cell: 255 clear (explored), 128 dim (near explored
+        ground), 0 black, with softened edges (values in between). The game's middle value also covers whole unexplored regions on some maps, so it only dims
+        within DIM_CELLS of explored ground (the width of the game's own dim ring, about 28 cells)."""
+        if self.grid is None:
+            return None
+        g = np.asarray(self.grid)
+        near = g == 255
+        for i in range(DIM_CELLS):
+            n = near.copy()
+            n[1:] |= near[:-1]; n[:-1] |= near[1:]; n[:, 1:] |= near[:, :-1]; n[:, :-1] |= near[:, 1:]
+            if i % 2:                                       # every other step also diagonally: roughly round
+                n[1:, 1:] |= near[:-1, :-1]; n[:-1, :-1] |= near[1:, 1:]
+                n[1:, :-1] |= near[:-1, 1:]; n[:-1, 1:] |= near[1:, :-1]
+            near = n
+        out = np.where(g == 255, 255, np.where((g > 0) & near, 128, 0)).astype(np.uint8)
+        b = io.BytesIO()
+        img = Image.fromarray(out[::-1].copy()).filter(ImageFilter.GaussianBlur(EDGE_BLUR))   # row 0 = north
+        img.save(b, format="PNG", compress_level=6)
+        return b.getvalue()
+
+    def geometry(self, manifest) -> dict | None:
+        """Where the north-up fog image sits in map pixel coordinates (at the manifest's full zoom)."""
+        if self.grid is None:
+            return None
+        ox, oz, sx, sz = self.bounds
+        mpp, rb = manifest["metersPerPx"], manifest["rawBounds"]
+        w, h = self.grid.size
+        return {"originPx": [round((ox - rb["xMin"]) / mpp, 3), round((rb["zMax"] - (oz + sz)) / mpp, 3)],
+                "cellPx": [round(sx / w / mpp, 6), round(sz / h / mpp, 6)], "size": [w, h]}
 
 
 COVERED = Exploration(None, (0, 0, 1, 1), "covered")

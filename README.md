@@ -88,7 +88,8 @@ highlights, and the game's map pictograms for markers.
   (`bridge/trailnav/ui_assets.py`, served at `/ui/<name>.png`); nothing from the game is stored in this repo.
   If a game update changes an atlas, that asset is skipped and the client falls back to its own drawings.
 - Font: Barlow Condensed (SIL OFL 1.1, `client/fonts/OFL.txt`), a free stand-in for the game's TT Lakes Compressed.
-- Live maps show the game's fog of war (unexplored areas dark, the explored fringe dimmed) and only markers you
+- Live maps show the game's fog of war (explored ground clear, a dim ring around it, everything else black,
+  soft edges, cleared around the truck at once) and only markers you
   have discovered; tasks/contests/upgrades also use your save's progress when playing your own session.
 
 ## Layout

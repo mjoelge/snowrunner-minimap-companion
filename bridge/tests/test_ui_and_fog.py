@@ -59,16 +59,23 @@ def test_exploration_lookup():
         Exploration.from_grid((4, 4), (0, 0, 0, 40), bytes(16))
 
 
-def test_exploration_masks_tiles():
-    src = io.BytesIO(); Image.new("RGB", (16, 16), (200, 100, 50)).save(src, "PNG"); src.seek(0)
-    # one 16 px tile covering raw x 0..40, z 40..0 at 2.5 m/px (north-up: row 0 = z 40); 4 px per fog cell
-    m = {"metersPerPx": 2.5, "maxZoom": 0, "tileSizePx": 16, "rawBounds": {"xMin": 0.0, "zMax": 40.0}}
-    out = Image.open(io.BytesIO(grid().tile(src, m, 0, 0, 0))).convert("RGB")
-    assert out.size == (16, 16)
-    explored, fringe, hidden = out.getpixel((2, 6)), out.getpixel((10, 6)), out.getpixel((14, 6))
-    assert abs(explored[0] - 200) < 20 and abs(explored[2] - 50) < 20
-    assert max(hidden) < 12                                                    # (lossy WebP)
-    assert 30 < fringe[0] < 90 and abs(fringe[0] - fringe[2]) < 15            # dimmed and greyed
+def test_fog_display_and_placement():
+    """Clear where explored, dim near explored ground, black beyond (also where the game's middle value covers a whole
+    unexplored region); soft edges; north-up, placed in map pixel coordinates."""
+    import numpy as np
+    cells = np.full((200, 200), 128, np.uint8)
+    cells[0:20, 0:20] = 255               # explored, near raw z = 0 (south)
+    cells[100:, 100:] = 0                 # unexplored
+    e = Exploration.from_grid((200, 200), (-50, -50, 100, 100), cells.tobytes())
+    out = np.asarray(Image.open(io.BytesIO(e.display())))
+    assert out[190, 8] == 255                                   # flipped: raw south is the bottom row
+    assert out[190, 35] == 128 and out[199 - 35, 8] == 128      # dim ring around explored ground
+    assert out[190, 90] == 0 and out[8, 8] == 0                 # the far middle value is black
+    assert out[40, 160] == 0
+    assert 128 < out[190, 19] < 255                             # softened edge
+    assert COVERED.display() is None and COVERED.geometry({}) is None
+    g = e.geometry({"metersPerPx": 0.5, "rawBounds": {"xMin": -60.0, "zMax": 60.0}})
+    assert g == {"originPx": [20.0, 20.0], "cellPx": [1.0, 1.0], "size": [200, 200]}
 
 
 def test_marker_progress_from_saves(tmp_path):
