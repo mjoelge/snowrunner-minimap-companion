@@ -19,9 +19,6 @@
       <span id="modelabel"></span>
     </div>
   </div>
-  <button id="btn-compass" class="btn compass" aria-label="Toggle heading-up / north-up">
-    <svg aria-hidden="true" viewBox="0 0 40 40"><g id="compass-n"><path fill="var(--accent)" d="M20 4l6 17-6-3-6 3z"/><path fill="#b5b8ae" d="M20 36l-6-14 6-3 6 3z"/></g></svg>
-  </button>
   <div id="guidance" class="hidden">
     <span class="direction"><span id="g-arrow">↑</span></span>
     <div><div id="g-label"></div><strong id="g-dist">–</strong><span class="bearing" id="g-brg">–</span>
@@ -47,6 +44,9 @@
 <div class="bottom-hud">
   <div class="map-utilities">
     <div id="scalebar"><span id="scalebar-txt"></span><div id="scalebar-bar"></div></div>
+    <button id="btn-compass" class="btn compass" aria-label="Toggle heading-up / north-up">
+    <svg aria-hidden="true" viewBox="0 0 40 40"><g id="compass-n"><path fill="var(--accent)" d="M20 4l6 17-6-3-6 3z"/><path fill="#b5b8ae" d="M20 36l-6-14 6-3 6 3z"/></g></svg>
+  </button>
     <div id="controls">
       <button id="btn-center" class="btn hidden" aria-label="Recenter on truck"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v4m10 6h-4m-6 10v-4M2 12h4 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0z"/></svg></button>
       <button id="btn-autozoom" class="btn" role="switch" aria-checked="true" aria-label="Zoom automatically while driving">Auto zoom</button>
@@ -80,13 +80,14 @@
 
 <dialog id="pairsheet" class="sheet" aria-labelledby="pairsheet-title">
   <div class="sheet-head"><h2 class="brush" id="pairsheet-title">Connect your phone</h2><button id="pair-close" class="btn small-btn" aria-label="Close">✕</button></div>
-  <div id="pair-body"></div>
+  <div id="pair-body" class="sheet-scroll"></div>
 </dialog>
 
 <dialog id="layersheet" class="sheet" aria-labelledby="layersheet-title">
   <div class="sheet-head"><h2 class="brush" id="layersheet-title">Map layers</h2><button id="layers-close" class="btn small-btn" aria-label="Close">✕</button></div>
+  <div class="sheet-scroll">
   <p class="hint">On live maps, only explored locations appear.</p>
-  <div id="layer-list"></div>
+  <div id="layer-list"></div></div>
 </dialog>
 
 

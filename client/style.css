@@ -41,7 +41,7 @@ button:disabled { opacity:.45; cursor:default; }
 #modelabel { color:var(--muted); border-left:1px solid var(--line); padding-left:8px; }
 .btn { display:grid; place-items:center; min-height:44px; min-width:44px; }
 .btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-.compass { width:48px; height:48px; border-radius:50%; background:var(--surface); border:1px solid #989d8b; box-shadow:var(--shadow); }
+.compass { flex:none; width:48px; height:48px; border-radius:50%; background:var(--surface); border:1px solid #989d8b; box-shadow:var(--shadow); }
 .compass svg { width:36px; height:36px; stroke:none; }
 #compass-n { transform-origin:20px 20px; }
 #guidance { grid-column:1/-1; justify-self:start; display:flex; align-items:center; gap:12px; padding:8px 16px 8px 10px;
@@ -54,13 +54,13 @@ button:disabled { opacity:.45; cursor:default; }
 .bearing { margin-left:5px; }
 .straight { display:block; }
 .bottom-hud { bottom:var(--bottom); left:var(--left); right:var(--right); max-width:480px; margin:auto; }
-.map-utilities { display:flex; justify-content:space-between; align-items:flex-end; gap:10px; margin-bottom:8px; }
+.map-utilities { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:8px; }
 #scalebar { display:flex; flex-direction:column; align-items:center; gap:1px; padding:2px 6px 5px;
   background:#111810bb; border-radius:2px; font-size:calc(10px * var(--ts)); font-weight:650; }
 #scalebar:has(#scalebar-txt:empty) { visibility:hidden; }
 #scalebar-bar { height:4px; border:1.5px solid var(--paper); border-top:0; }
 #controls,.zoom { display:flex; align-items:center; }
-#controls { gap:6px; }
+#controls { display:contents; }
 .zoom,#btn-center { background:var(--surface); border:1px solid var(--line); border-radius:5px; box-shadow:var(--shadow); }
 .zoom button { width:44px; font-size:calc(24px * var(--ts)); font-weight:500; }
 .zoom button + button { border-left:1px solid var(--line); }
@@ -86,10 +86,14 @@ button:disabled { opacity:.45; cursor:default; }
 .warn,#editbar.warn #edit-text { color:#ffd17f; }
 .sheet { inset:auto var(--right) var(--bottom) var(--left); margin:0 auto; width:auto; max-width:460px; max-height:74vh;
   max-height:74dvh; padding:0 16px 12px; border:1px solid var(--line); border-radius:8px; background:var(--panel);
-  color:var(--paper); box-shadow:var(--shadow); overflow:auto; overscroll-behavior:contain; }
+  color:var(--paper); box-shadow:var(--shadow); }
 .sheet::backdrop { background:#0a100d73; }
 #pairsheet { inset:0; margin:auto; height:fit-content; }   /* the QR code pop-up sits in the middle */
-.sheet-head { position:sticky; top:0; z-index:1; padding:8px 0; background:var(--panel); }
+.sheet-head { flex:none; padding:8px 0; }
+.sheet[open] { display:flex; flex-direction:column; overflow:hidden; }
+/* the list scrolls inside the sheet and fades out under the fixed title; bouncing never moves the sheet itself */
+.sheet-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch;
+  -webkit-mask-image:linear-gradient(transparent,#000 14px); mask-image:linear-gradient(transparent,#000 14px); padding-top:14px; }
 .sheet-head h2 { margin:0; padding:6px 14px 4px; font:800 calc(23px * var(--ts))/1.1 var(--display);
   text-transform:uppercase; }
 .brush { position:relative; isolation:isolate; color:var(--ink); background:linear-gradient(var(--accent),var(--accent)) center/90% 100% no-repeat; }
@@ -151,22 +155,35 @@ body:not(.overlay):has(#waiting:not(.hidden)) :is(#controls,#stats,#btn-compass,
 #tools button { font-size:calc(13px * var(--ts)); font-weight:700; }
 /* the game's panel texture is very translucent (it sits over a dark 3D world in game): a solid fill inside it keeps
    text readable over a bright satellite map, while the torn outer edge stays visible */
-.game-art .drive-dock,.game-art #guidance,.game-art .map-meta,.game-art #scalebar,.game-art .zoom,.game-art #btn-center {
-  --edge:5px; position:relative; isolation:isolate; background:none; border-color:transparent; box-shadow:none; }
-/* the dark fill is feathered (blurred) so it melts into the torn texture instead of ending in a hard rectangle */
+.game-art .drive-dock,.game-art #guidance,.game-art .map-meta,.game-art #scalebar,.game-art .zoom,.game-art #btn-center,
+.game-art #btn-compass { position:relative; isolation:isolate; background:none; border-color:transparent; box-shadow:none; }
+/* the dark fill takes the shape of the game's torn-paper panel: its alpha is stacked three times as a mask, so the
+   middle is solid and the rim keeps the ragged, organic fade to transparent (no straight edge, no blur) */
 .game-art .drive-dock::before,.game-art #guidance::before,.game-art .map-meta::before,.game-art #scalebar::before,
-.game-art .zoom::before,.game-art #btn-center::before { content:""; position:absolute; inset:var(--edge); z-index:-1;
-  background:#0d110ee6; filter:blur(4px); pointer-events:none; }
+.game-art .zoom::before,.game-art #btn-center::before,.game-art .sheet::before { content:""; position:absolute; inset:-3px;
+  z-index:-1; background:#0b0f0cf2; pointer-events:none;
+  -webkit-mask:var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat;
+  mask:var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat; }
+/* a lighter torn rim just outside the dark fill gives the contrast: ragged, uneven, fading out on its own */
 .game-art .drive-dock::after,.game-art #guidance::after,.game-art .map-meta::after,.game-art #scalebar::after,
-.game-art .zoom::after,.game-art #btn-center::after { content:""; position:absolute; inset:0; z-index:-1;
-  background:url(/ui/panel-wide.png) center/100% 100% no-repeat; pointer-events:none; }
-.game-art .map-meta,.game-art #scalebar,.game-art .zoom,.game-art #btn-center { --edge:3px; }
-.game-art .drive-dock { padding:6px 4px; }
+.game-art .zoom::after,.game-art #btn-center::after,.game-art .sheet::after { content:""; position:absolute; inset:-7px;
+  z-index:-2; background:#e3e6d6; opacity:.5; pointer-events:none;
+  -webkit-mask:var(--torn) center/100% 100% no-repeat; mask:var(--torn) center/100% 100% no-repeat; }
+.game-art .sheet::after { inset:-4px; -webkit-mask:var(--sm); mask:var(--sm); }
+.sheet-scroll { scrollbar-width:thin; scrollbar-color:#5b6152 transparent; }
+.game-art { --torn:url(/ui/panel-wide.png); }
+.game-art .sheet::before { inset:0;
+  -webkit-mask:var(--sm),var(--sm),var(--sm); mask:var(--sm),var(--sm),var(--sm); }
+/* the tall texture has a baked-in title band and a bright gap under it: its top 150 px are cropped away and the ragged
+   top edge comes from the wide texture instead */
+.game-art { --sm:url(/ui/panel-wide.png) top/100% 70px no-repeat,url(/ui/panel-tall.png) bottom/100% 117% no-repeat; }
+.game-art #btn-compass { border-radius:0; }
+.game-art #btn-compass::before { content:""; position:absolute; inset:-3px; z-index:-1; border-radius:50%; background:#0b0f0cf2;
+  -webkit-mask:var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat;
+  mask:var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat,var(--torn) center/100% 100% no-repeat; }
+.game-art .drive-dock { padding:6px 4px; overflow:visible; }
 .game-art #guidance { border-left:0; padding-left:14px; }
-.game-art .sheet { background:url(/ui/panel-tall.png) center/100% 100% no-repeat,
-  linear-gradient(#111612f2,#111612f2) center/calc(100% - 16px) calc(100% - 16px) no-repeat; border-color:#0000; }
-/* the sheet title stays put and the list slides away behind it: an opaque band inside the torn edge */
-.game-art .sheet-head { margin:0 -8px; padding:12px 24px 10px; background:#111612; }
+.game-art .sheet { background:none; border-color:transparent; box-shadow:none; isolation:isolate; padding:16px 26px 20px; }
 .game-art .brush { background:none; }
 .game-art .brush::before { mask:none; background:url(/ui/brush-yellow.png) center/100% 100% no-repeat; inset:-7px -12px -5px; }
 /* selected tool / segment: the game's yellow brush highlight with dark text */
@@ -176,7 +193,7 @@ body:not(.game-art) #tools button[aria-pressed=true] { color:var(--accent); }
 .layer-icon { width:24px; height:24px; margin-right:10px; vertical-align:-6px; }
 .layer-row span { display:inline-flex; align-items:center; font-weight:600; }
 
-#btn-autozoom { min-height:44px; padding:0 10px; margin-right:6px; font:700 calc(13px * var(--ts)) var(--display); text-transform:uppercase;
+#btn-autozoom { min-height:44px; padding:0 10px; font:700 calc(13px * var(--ts)) var(--display); text-transform:uppercase;
   background:var(--surface); border:1px solid var(--line); border-radius:5px; box-shadow:var(--shadow); }
 #btn-autozoom[aria-checked="true"] { border-color:var(--accent); color:var(--accent); }
 #btn-autozoom[aria-checked="false"] { color:var(--muted); }
