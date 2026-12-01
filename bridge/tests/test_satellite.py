@@ -148,7 +148,7 @@ def test_native_tile_served_from_the_tiff(tmp_path, monkeypatch):
     app = create_app(MockProvider(level="mock_level"), {}, 8765, lan=False)
     app.state.maps.status["level_us_01_01"] = {"state": "ready", "dir": str(d), "manifest": man}
     h = {"host": "127.0.0.1:8765"}
-    with TestClient(app) as c:
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
         c.post("/api/v1/pair", json={"code": app.state.pairing.issue()}, headers={"origin": "http://127.0.0.1:8765", **h})
         r = c.get("/api/v1/maps/level_us_01_01/tiles/1/1/1?rev=r1", headers=h)
         assert r.status_code == 200 and r.headers["content-type"] == "image/webp" and r.content == tiles[3]
@@ -207,7 +207,7 @@ def test_tiled_map_round_trip(tmp_path, monkeypatch):
     d, _ = sat.find_built("level_tx", str(pak), found["level_tx"])
     app.state.maps.status["level_us_01_01"] = {"state": "ready", "dir": d, "manifest": {**man, "levelId": "level_us_01_01"}}
     h = {"host": "127.0.0.1:8765"}
-    with TestClient(app) as c:
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
         c.post("/api/v1/pair", json={"code": app.state.pairing.issue()}, headers={"origin": "http://127.0.0.1:8765", **h})
         r = c.get(f"/api/v1/maps/level_us_01_01/tiles/1/1/0?rev={man['mapRevision']}", headers=h)
         assert r.status_code == 200 and "immutable" in r.headers["cache-control"]

@@ -1,7 +1,8 @@
 """Local bridge: HTTP API + WebSocket on one origin, serving the shared web client.
 
 Security model (see docs/architecture.md):
-  * loopback bind by default; LAN only with --lan (plain HTTP on a trusted network, with a warning)
+  * the port is open to the network, but phone access is a switch (off until turned on, remembered): while it is off
+    every request from another machine is refused; when on, phones pair with a code (plain HTTP, trusted network)
   * Host header allow-list (DNS-rebinding defence); same-origin check for mutations and WebSocket
   * loopback desktop clients are trusted; LAN clients pair with a short-lived single-use code and
     then hold an HttpOnly SameSite=Strict session cookie
@@ -340,6 +341,10 @@ class DisplayPatch(BaseModel):
     pcMinimap: dict = Field(default_factory=dict)
 
 
+class PhoneAccess(BaseModel):
+    enabled: bool
+
+
 class PairIn(BaseModel):
     code: str = Field(min_length=8, max_length=64)
 
@@ -363,16 +368,25 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
                strings: dict[str, str] | None = None,
                satellite: dict[str, str] | None = None, ui: UIAssets | None = None,
                objectives: Catalog | None = None, models: VehicleModels | None = None,
-               downloader: MapDownloader | None = None) -> FastAPI:
+               downloader: MapDownloader | None = None, settings_path: str | None = None) -> FastAPI:
     maps = MapService(paks, satellite=satellite, downloader=downloader)
     display = DisplayState(display_path)
     hub = Hub(provider, maps, rate, record)
     hub.names = names or {}
     hub.display = display
-    ip = lan_ip() if lan else None
-    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
-    if ip:
-        allowed_hosts.add(f"{ip}:{port}")
+    loop_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+    phone = {"on": bool(lan), "ip": lan_ip()}                 # phone access: the switch and the address phones use
+    if settings_path and not lan:
+        try:
+            with open(settings_path, encoding="utf-8") as f:
+                phone["on"] = bool(json.load(f).get("phoneAccess"))
+        except (OSError, ValueError, AttributeError):
+            pass
+    if not phone["ip"]:
+        phone["on"] = False
+
+    def host_ok(host: str) -> bool:
+        return host in loop_hosts or bool(phone["on"] and phone["ip"] and host == f"{phone['ip']}:{port}")
     pairing = Pairing(path=os.path.join(data_dir(), "sessions.json"))
 
     @asynccontextmanager
@@ -384,13 +398,16 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
         provider.stop()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.hub, app.state.pairing, app.state.lan_ip = hub, pairing, ip
+    app.state.hub, app.state.pairing, app.state.phone = hub, pairing, phone
     app.state.display = display
     app.state.maps = maps
 
     def is_loopback(req_client, host: str) -> bool:
         return req_client is not None and req_client.host in ("127.0.0.1", "::1") and \
             host.split(":")[0] in ("127.0.0.1", "localhost", "[::1]")
+
+    def local_client(conn) -> bool:
+        return conn.client is not None and conn.client.host in ("127.0.0.1", "::1")
 
     def authorized(conn) -> bool:
         host = conn.headers.get("host", "")
@@ -401,7 +418,9 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
     @app.middleware("http")
     async def guard(request: Request, call_next):
         host = request.headers.get("host", "")
-        if host not in allowed_hosts:
+        if not phone["on"] and not local_client(request):
+            return JSONResponse({"error": "phone_access_off"}, status_code=403)
+        if not host_ok(host):
             return JSONResponse({"error": "bad_host"}, status_code=421)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
@@ -493,21 +512,47 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
 
     @app.get("/api/v1/pairing")
     async def pairing_info(request: Request):
-        """Loopback only: issue a fresh pairing code + URL for the phone."""
+        """Loopback only: whether phone access is on, and (if so) a fresh pairing code + URL for the phone."""
         if not is_loopback(request.client, request.headers.get("host", "")):
             raise HTTPException(403)
-        if not ip:
-            return {"lan": False, "hint": "restart with --lan to allow phone access on your trusted LAN"}
+        if not phone["on"]:
+            return {"lan": False, "available": bool(lan_ip())}
         code = pairing.issue()
-        url = f"http://{ip}:{port}/#pair={code}"
-        return {"lan": True, "url": url, "expiresInS": pairing.CODE_TTL, "devices": pairing.devices(),
+        url = f"http://{phone['ip']}:{port}/#pair={code}"
+        return {"lan": True, "available": True, "url": url, "expiresInS": pairing.CODE_TTL, "devices": pairing.devices(),
                 "warning": "Plain HTTP on the local network: use only on a trusted home Wi-Fi."}
+
+    @app.post("/api/v1/phone-access")
+    async def phone_access(request: Request, body: PhoneAccess):
+        """Loopback only: switch phone access on or off. Off also drops phones that are connected."""
+        if not is_loopback(request.client, request.headers.get("host", "")):
+            raise HTTPException(403)
+        if body.enabled:
+            phone["ip"] = lan_ip() or phone["ip"]             # the network may have changed since start
+            if not phone["ip"]:
+                raise HTTPException(409, "no_private_network")
+        phone["on"] = body.enabled
+        if settings_path:
+            try:
+                with open(settings_path, "w", encoding="utf-8") as f:
+                    json.dump({"phoneAccess": body.enabled}, f)
+            except OSError:
+                pass
+        if not body.enabled:
+            for ws in list(hub.clients):
+                if not local_client(ws):
+                    hub.clients.discard(ws)
+                    try:
+                        await ws.close(code=4403)
+                    except Exception:
+                        pass
+        return {"lan": phone["on"]}
 
     @app.get("/api/v1/pairing/qr.svg")
     async def pairing_qr(request: Request, url: str):
         if not is_loopback(request.client, request.headers.get("host", "")):
             raise HTTPException(403)
-        if not ip or not url.startswith(f"http://{ip}:{port}/#pair="):
+        if not phone["on"] or not url.startswith(f"http://{phone['ip']}:{port}/#pair="):
             raise HTTPException(400)
         import io
         import segno
@@ -676,7 +721,7 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
     @app.websocket("/api/v1/live")
     async def live(ws: WebSocket):
         host = ws.headers.get("host", "")
-        if host not in allowed_hosts or ws.headers.get("origin") != f"http://{host}" or not authorized(ws):
+        if (not phone["on"] and not local_client(ws)) or not host_ok(host) or ws.headers.get("origin") != f"http://{host}" or not authorized(ws):
             await ws.close(code=4401)
             return
         await ws.accept()
@@ -701,7 +746,7 @@ def run(a):
     paks = level_paks(inst) if inst else {}
     provider = make_provider(a, set(paks))
     txt = strings_text(inst) if inst else ""
-    host = "0.0.0.0" if a.lan else a.host
+    host = a.host or "0.0.0.0"          # reachable from the network; phone access is a switch inside the app
     sat_root = getattr(a, "satellite", None) or os.environ.get("TRAILNAV_SATELLITE") or sat_mod.default_pack_dir()
     downloaded = os.path.join(data_dir(), "satellite")
     satellite = {**sat_mod.discover(downloaded), **sat_mod.discover(sat_root)}
@@ -721,6 +766,7 @@ def run(a):
         provider.reader.class_wheels = models.wheel_points
     app = create_app(provider, paks, a.port, a.lan, rate=a.rate, record=a.record,
                      display_path=os.path.join(data_dir(), "display.json"),
+                     settings_path=os.path.join(data_dir(), "settings.json"),
                      names=names,
                      strings=string_table(txt) if txt else {},
                      satellite=satellite, ui=UIAssets(inst.paks_dir if inst else None),
@@ -728,10 +774,7 @@ def run(a):
                                         names),
                      models=models, downloader=downloader)
     print(f"TrailNav bridge: provider={provider.source} http://127.0.0.1:{a.port}/")
-    if a.lan:
-        ip = app.state.lan_ip
-        if ip:
-            print(f"LAN mode (plain HTTP, trusted network only): http://{ip}:{a.port}/ - pair from the desktop page")
-        else:
-            print("LAN mode requested but no private IPv4 address was found")
+    ph = app.state.phone
+    print("Phone access: " + (f"ON - http://{ph['ip']}:{a.port}/ (plain HTTP, trusted network only)" if ph["on"] else
+                              "off (switch it on under Pair phone)"))
     uvicorn.run(app, host=host, port=a.port, log_level="warning", ws_ping_interval=10)

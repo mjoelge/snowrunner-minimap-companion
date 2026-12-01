@@ -90,9 +90,9 @@ def main(argv=None):
     s = sub.add_parser("serve")
     s.add_argument("--provider", choices=["game", "mock", "replay"], default="game")
     s.add_argument("--replay-file")
-    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--host", default=None, help="address to listen on (default: all, so phones can connect once phone access is on)")
     s.add_argument("--port", type=int, default=8765)
-    s.add_argument("--lan", action="store_true", help="opt-in: listen on the LAN for phone access")
+    s.add_argument("--lan", action="store_true", help="start with phone access already on (otherwise switch it on under Pair phone)")
     s.add_argument("--rate", type=float, default=10)
     s.add_argument("--record", help="append live samples to this JSONL trace")
     s.add_argument("--satellite", metavar="DIR",

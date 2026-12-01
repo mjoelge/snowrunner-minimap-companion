@@ -50,10 +50,10 @@ jobs:
             packaging/windows/companion.py
           $out = "dist/SnowrunnerMinimapCompanion"
           if ("${{ matrix.platform }}" -eq "windows") {
-            Copy-Item "packaging/windows/Start with phone access.bat", "packaging/windows/Co-op check.bat" $out/
+            Copy-Item "packaging/windows/Co-op check.bat" $out/
           } else {
-            Copy-Item packaging/linux/start-with-phone-access.sh, packaging/linux/coop-check.sh $out/
-            chmod +x $out/start-with-phone-access.sh $out/coop-check.sh $out/SnowrunnerMinimapCompanion
+            Copy-Item packaging/linux/coop-check.sh $out/
+            chmod +x $out/coop-check.sh $out/SnowrunnerMinimapCompanion
           }
           Copy-Item README.md, THIRD_PARTY_NOTICES.md $out/
       - name: Smoke test (demo feed, no game needed)

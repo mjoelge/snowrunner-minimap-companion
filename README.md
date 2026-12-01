@@ -33,9 +33,9 @@ with `sudo sysctl kernel.yama.ptrace_scope=0`.
 **macOS:** not supported yet. The Mac version of the game is a different (native Apple Silicon) build, and
 macOS doesn't allow reading another app's memory.
 
-**Phones:** start `Start with phone access.bat` (Windows) or `./start-with-phone-access.sh` (Linux) instead,
-click **Pair phone** on the PC page and scan the QR code with a phone on the same Wi-Fi (plain HTTP: trusted home
-networks only). Your firewall may ask whether to allow network access for that.
+**Phones:** click **Pair phone** on the PC page, switch **Phone access** on and scan the QR code with a phone on the same Wi-Fi
+(plain HTTP: trusted home networks only). Switch it off again at any time; the setting is remembered. Your firewall may ask
+whether to allow network access.
 
 Tested so far with the Steam version (build 26218478) on Linux; the Windows build is new and not yet tested with
 the game.
@@ -61,12 +61,12 @@ cd bridge
 uv venv .venv && uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/python -m trailnav diagnose --raw            # read-only probe, prints JSON lines
 .venv/bin/python -m trailnav serve --provider game      # http://127.0.0.1:8765/
-.venv/bin/python -m trailnav serve --provider game --lan  # opt-in phone access (plain HTTP, trusted Wi-Fi only)
+.venv/bin/python -m trailnav serve --provider game --lan  # start with phone access already on (plain HTTP, trusted Wi-Fi only)
 .venv/bin/python -m trailnav serve --provider game --lan --satellite ~/my-map-pack   # another satellite map pack
 .venv/bin/python -m trailnav serve --provider mock      # demo feed, always labelled MOCK
 .venv/bin/python -m pytest -q
 ```
-With `--lan`, open the desktop page, press 📱 and scan the QR code with the phone. The pairing code is
+Open the desktop page, press 📱 (Pair phone), switch phone access on and scan the QR code with the phone. The pairing code is
 single-use, expires after 10 minutes and is exchanged for an HttpOnly session cookie.
 
 ## Satellite maps

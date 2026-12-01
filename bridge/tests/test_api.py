@@ -1,3 +1,4 @@
+import json
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,8 +20,44 @@ class DownProvider(TelemetryProvider):
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
-    a = create_app(MockProvider(level="mock_level"), {}, PORT, lan=False)
+    monkeypatch.setattr("trailnav.api.server.lan_ip", lambda: "192.168.1.5")
+    a = create_app(MockProvider(level="mock_level"), {}, PORT, lan=True)        # phone access on (pairing tests)
     return a
+
+
+def test_phone_access_switch(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
+    monkeypatch.setattr("trailnav.api.server.lan_ip", lambda: "192.168.1.5")
+    path = str(tmp_path / "settings.json")
+    app = create_app(MockProvider(level="mock_level"), {}, PORT, lan=False, settings_path=path)
+    desk = {"host": f"127.0.0.1:{PORT}", "origin": f"http://127.0.0.1:{PORT}"}
+    phone = {"host": f"192.168.1.5:{PORT}"}
+    with TestClient(app, client=("127.0.0.1", 5000)) as me, TestClient(app, client=("192.168.1.9", 5000)) as ph:
+        assert me.get("/api/v1/pairing", headers=desk).json() == {"lan": False, "available": True}   # off by default
+        assert ph.get("/api/v1/health", headers=phone).status_code == 403               # another machine is refused
+        assert me.get("/api/v1/health", headers=desk).status_code == 200                # this computer is not
+        assert ph.post("/api/v1/phone-access", json={"enabled": True}, headers={**phone, "origin": f"http://{phone['host']}"}).status_code == 403
+        assert me.post("/api/v1/phone-access", json={"enabled": True}, headers=desk).json() == {"lan": True}
+        info = me.get("/api/v1/pairing", headers=desk).json()
+        assert info["lan"] and info["url"].startswith(f"http://192.168.1.5:{PORT}/#pair=")
+        assert me.get("/api/v1/pairing/qr.svg", params={"url": info["url"]}, headers=desk).status_code == 200
+        assert ph.get("/api/v1/health", headers=phone).status_code == 200
+        assert json.load(open(path))["phoneAccess"] is True
+        me.post("/api/v1/phone-access", json={"enabled": False}, headers=desk)
+        assert ph.get("/api/v1/health", headers=phone).status_code == 403
+        assert me.get("/api/v1/pairing/qr.svg", params={"url": info["url"]}, headers=desk).status_code == 400
+    again = create_app(MockProvider(level="mock_level"), {}, PORT, lan=False, settings_path=path)    # remembered
+    assert again.state.phone["on"] is False
+
+
+def test_phone_access_without_network(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
+    monkeypatch.setattr("trailnav.api.server.lan_ip", lambda: None)
+    app = create_app(MockProvider(level="mock_level"), {}, PORT, lan=True)
+    desk = {"host": f"127.0.0.1:{PORT}", "origin": f"http://127.0.0.1:{PORT}"}
+    with TestClient(app, client=("127.0.0.1", 5000)) as me:
+        assert me.get("/api/v1/pairing", headers=desk).json() == {"lan": False, "available": False}
+        assert me.post("/api/v1/phone-access", json={"enabled": True}, headers=desk).status_code == 409
 
 
 def test_bad_host_rejected(app):

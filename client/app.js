@@ -1148,16 +1148,31 @@ for (const [id, close] of [["layersheet", "layers-close"], ["pairsheet", "pair-c
 }
 
 
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
 async function showPairing() {
   const body = $("pair-body"); body.textContent = "Getting pairing code…"; $("pairsheet").showModal();
   let info; try { info = await api("/pairing"); } catch (_) { body.textContent = "Could not get a pairing code."; return; }
-  if (!info.lan) { body.textContent = "Phone access is off. Close the app and start it with “Start with phone access” (or the --lan option) to allow phones on your trusted Wi-Fi."; return; }
+  const row = el("div", "row"), sw = el("button", "toggle"), track = el("span", "switch-track");
+  sw.setAttribute("role", "switch"); sw.setAttribute("aria-label", "Phone access"); sw.setAttribute("aria-checked", String(info.lan));
+  sw.appendChild(track); row.append(el("span", "", "Phone access"), sw);
+  sw.onclick = async () => {
+    sw.disabled = true;
+    try { await api("/phone-access", { method: "POST", body: JSON.stringify({ enabled: !info.lan }) }); }
+    catch (_) { sw.disabled = false; body.replaceChildren(row, el("p", "warn", "Could not turn phone access on: no private network (Wi-Fi or LAN) was found on this computer.")); return; }
+    showPairing();
+  };
+  if (!info.lan) {
+    body.replaceChildren(row, el("p", "hint", info.available === false
+      ? "No private network (Wi-Fi or LAN) was found on this computer, so phones cannot connect."
+      : "Turn this on to let a phone on the same Wi-Fi open the map. Phones connect with a one-time QR code, and you can turn it off at any time."));
+    return;
+  }
   const img = document.createElement("img"); img.alt = "Pairing QR code";
   img.src = `${API}/pairing/qr.svg?url=${encodeURIComponent(info.url)}`;
-  const p = document.createElement("p"); p.textContent = `Scan with your phone (same Wi-Fi). Code expires in ${Math.round(info.expiresInS / 60)} min and works once.`;
-  const code = document.createElement("code"); code.textContent = info.url;
-  const w = document.createElement("p"); w.className = "warn"; w.textContent = info.warning;
-  body.replaceChildren(img, p, code, w);
+  const p = el("p", "", `Scan with your phone (same Wi-Fi). Code expires in ${Math.round(info.expiresInS / 60)} min and works once.`);
+  const code = el("code", "", info.url);
+  body.replaceChildren(row, img, p, code, el("p", "warn", info.warning));
 }
 
 // keep the phone screen on where supported (needs a secure context; plain-HTTP LAN usually can't)

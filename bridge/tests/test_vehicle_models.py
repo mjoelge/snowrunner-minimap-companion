@@ -71,8 +71,9 @@ def test_class_index_and_endpoint(tmp_path, monkeypatch):
     assert models.mesh_classes() == {"trucks_my_truck": ("my_truck", "truck"),       # as the game names meshes
                                      "trucks_cargo_cargo_planks_2": ("cargo_planks_2", "cargo")}
     assert models.get("Nope/../x") is None and models.get("cargo_unit_missing") is None
+    monkeypatch.setattr("trailnav.api.server.lan_ip", lambda: "192.168.1.5")
     monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
-    app = create_app(MockProvider(level="level_tx"), {"level_tx": "x.pak"}, 8765, lan=False, models=models)
+    app = create_app(MockProvider(level="level_tx"), {"level_tx": "x.pak"}, 8765, lan=True, models=models)
     with TestClient(app) as c:
         h = {"host": "127.0.0.1:8765"}
         assert c.get("/api/v1/models/my_truck", headers=h).status_code == 401             # paired devices only

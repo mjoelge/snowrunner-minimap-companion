@@ -77,7 +77,7 @@ if __name__ == "__main__":
         threading.Thread(target=updates.check, args=(False, args), daemon=True).start()
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--port", type=int)
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default=None)
     parser.add_argument("--lan", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     options, _ = parser.parse_known_args(args)
@@ -88,7 +88,7 @@ if __name__ == "__main__":
         sys.exit(0)
 
     try:
-        port = select_port("0.0.0.0" if options.lan else options.host, options.port)
+        port = select_port(options.host or "0.0.0.0", options.port)
     except OSError as error:
         sys.exit(f"Could not open the bridge port: {error}. Choose another port with --port.")
     if options.port is None and port != PORT:

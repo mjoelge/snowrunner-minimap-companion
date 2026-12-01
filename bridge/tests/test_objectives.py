@@ -197,8 +197,9 @@ def test_save_reader(tmp_path):
 
 
 def test_endpoint(tmp_path, monkeypatch):
+    monkeypatch.setattr("trailnav.api.server.lan_ip", lambda: "192.168.1.5")
     monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
-    app = create_app(MockProvider(level="level_tx"), {"level_tx": "x.pak"}, 8765, lan=False, objectives=catalog())
+    app = create_app(MockProvider(level="level_tx"), {"level_tx": "x.pak"}, 8765, lan=True, objectives=catalog())
     h = {"host": "127.0.0.1:8765"}
     with TestClient(app) as c:
         assert c.get("/api/v1/objectives/level_tx", headers=h).status_code == 401          # paired devices only

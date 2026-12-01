@@ -18,7 +18,7 @@ def test_unknown_or_unavailable_assets_are_204(tmp_path, monkeypatch):
     app = create_app(MockProvider(level="mock_level"), {}, 8765, lan=False,
                      ui=ui_assets.UIAssets(str(tmp_path)))            # no gfx.pak there
     h = {"host": "127.0.0.1:8765"}
-    with TestClient(app) as c:
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
         assert c.get("/ui/icon-garage.png", headers=h).status_code == 204
         assert c.get("/ui/not-an-asset.png", headers=h).status_code == 204
         assert c.get("/ui/..%2Fsecret.png", headers=h).status_code in (204, 404)
