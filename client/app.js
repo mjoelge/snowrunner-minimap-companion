@@ -906,7 +906,7 @@ function updateHud(d, fresh, pose) {
     const rel = pose ? angDiff(pose.h, g.bearingDeg) : 0;
     $("g-arrow").style.transform = `rotate(${rel}deg)`;
   }
-  $("btn-center").classList.toggle("hidden", !S.view.manual);
+  $("btn-center").classList.toggle("following", !S.view.manual);   // always there; dimmed while the view already follows the truck
   $("modelabel").textContent = S.view.mode === "heading" ? "Heading up" : "North up";
 }
 const cardinal = (h) => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(wrap360(h) / 45) % 8];

@@ -62,6 +62,9 @@ button:disabled { opacity:.45; cursor:default; }
 #scalebar-bar { height:4px; border:1.5px solid var(--paper); border-top:0; }
 #controls,.zoom { display:flex; align-items:center; }
 #controls { display:contents; }
+#btn-center { width:44px; min-height:44px; display:grid; place-items:center; }
+#btn-center svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
+#btn-center.following { opacity:.55; }
 .zoom,#btn-center { background:var(--surface); border:1px solid var(--line); border-radius:5px; box-shadow:var(--shadow); }
 .zoom button { width:44px; font-size:calc(24px * var(--ts)); font-weight:500; }
 .zoom button + button { border-left:1px solid var(--line); }
