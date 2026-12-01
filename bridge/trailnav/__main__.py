@@ -19,6 +19,7 @@ def cmd_diagnose(a):
         from .vehicle_models import VehicleModels
         vmods = VehicleModels(inst.paks_dir)
         gp.reader.class_meshes, gp.reader.class_bodies = vmods.mesh_classes, vmods.body_bones
+        gp.reader.class_wheels = vmods.wheel_points
     gp.start()
     t_end = time.monotonic() + a.seconds
     try:

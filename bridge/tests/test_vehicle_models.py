@@ -199,5 +199,14 @@ def test_pick_reported_body():
     ramps = {"root": (0.0, 0.0, 0.0), "BoneCargo_2_cdt": (2.559, 0, 0), "BoneCargo_3_cdt": (5.118, 0, 0),
              "BoneCargo_4_cdt": (7.677, 0, 0)}
     assert vid.pick_reported_body(ramps, [(7.59, 0.0, 0.02), (5.04, 0, 0), (2.48, 0, 0), (-0.08, 0, 0)]) == ("root", 3)
+    # live Black River values for trailer_flatbed_special_2: equal bone spacing made BoneCargo_2 look right,
+    # but the wheels sit exactly where the class file puts them relative to the root
+    special = {"root": (0.0, 0.0, 0.0), "BoneCargo_2_cdt": (2.56, 0.0, 0.0), "BoneHandle_cdt": (3.76, 0.0, 0.0)}
+    wheels = [(-1.37, -0.8, 0.955), (-0.05, -0.8, 0.955), (-1.37, -0.8, -0.955), (-0.05, -0.8, -0.955)]
+    seen = [(-1.37, -0.86, -0.96), (-0.05, -0.86, 0.95), (3.76, -0.04, 0.0), (-2.56, 0.0, 0.0)]
+    assert vid.pick_reported_body(special, seen, wheels=wheels)[0] == "root"
+    # a partial read of a trailer (legs only, no wheels) must not teach an offset
+    legs = {"root": (0.0, 0.0, 0.0), "BoneLegLeft_cdt": (-2.75, -0.6, 1.07), "BoneCargo_2_cdt": (2.56, 0.0, 0.0)}
+    assert vid.pick_reported_body(legs, [(2.75, 0.6, 0.0), (5.31, 0.6, 0.0)], wheels=wheels, require_wheel=True) == (None, 0)
     assert vid.pick_reported_body(m917, []) == (None, 0)                     # no evidence: callers use the root
     assert vid.pick_reported_body(m917, [(9.0, 0, 0)]) == (None, 0)

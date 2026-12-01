@@ -645,6 +645,7 @@ def run(a):
     if isinstance(provider, game_mod.GameProvider):
         provider.reader.class_meshes = models.mesh_classes   # in-memory mesh name -> class
         provider.reader.class_bodies = models.body_bones      # which body the game reports, per class
+        provider.reader.class_wheels = models.wheel_points
     app = create_app(provider, paks, a.port, a.lan, rate=a.rate, record=a.record,
                      display_path=os.path.join(data_dir(), "display.json"),
                      names=names,

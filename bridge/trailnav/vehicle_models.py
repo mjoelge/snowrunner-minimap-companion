@@ -161,6 +161,7 @@ _LOAD_TYPE, _SLOTS = _ATTR(rb"LoadType"), _ATTR(rb"PackSlotsNumber")
 _PHYSICS = re.compile(rb'<PhysicsModel[^>]*?\bMesh\s*=\s*"([^"]+)"')
 _BODY = re.compile(rb'<Body\b[^>]*>')
 _FRAME = re.compile(rb'\bModelFrame\s*=\s*"([A-Za-z0-9_.\-]+)"')
+_WHEEL = re.compile(rb'<Wheel\b[^>]*?\bPos\s*=\s*"\(\s*(-?[\d.]+)\s*;\s*(-?[\d.]+)\s*;\s*(-?[\d.]+)\s*\)"')
 _NODE = re.compile(rb'([\x02-\x60])\x00\x00\x00([A-Za-z0-9_.\-]{1,95})\x00')
 NODE_SCAN = 1 << 19
 _CLASS = re.compile(r"(?:^|/)classes/(trucks(?:/trailers|/cargo)?|models)/([A-Za-z0-9_]+)\.xml$")
@@ -189,6 +190,12 @@ def class_index(initial: zipfile.ZipFile) -> dict[str, dict]:
             end = body.find(b"</PhysicsModel>", pm.end())
             block = body[pm.end():end if end > 0 else pm.end() + 20000]
             bodies = sorted({f.group(1).decode() for b in _BODY.finditer(block) for f in [_FRAME.search(b.group())] if f})
+        wheels = []
+        for w in _WHEEL.finditer(body):
+            try:
+                wheels.append(tuple(float(w.group(i)) for i in (1, 2, 3)))
+            except ValueError:
+                pass
         if folder == "trucks/cargo":
             ct, cl = _CARGO_TYPE.search(body), _CARGO_LEN.search(body)
             cargo[cls] = ((ct.group(1).decode(), cl.group(1).decode() if cl else "1") if ct else None,
@@ -198,7 +205,7 @@ def class_index(initial: zipfile.ZipFile) -> dict[str, dict]:
             continue
         kind = {"trucks": "truck", "trucks/trailers": "trailer", "models": "model"}[folder]
         out.setdefault(cls, {"mesh": lm.group(1).decode().lower(), "kind": kind, "physics": physics, "frame": frame,
-                             "bodies": bodies})
+                             "bodies": bodies, "wheels": wheels})
         if folder == "models":
             lt, sl = _LOAD_TYPE.search(body), _SLOTS.search(body)
             if lt:
@@ -384,6 +391,27 @@ class VehicleModels:
             if hitch:
                 out["hitch"] = hitch
         return out
+
+    def wheel_points(self, cls: str) -> list[tuple[float, float, float]]:
+        """The class file's wheel positions in the root body's frame (forward, up, left)."""
+        cls = (cls or "").lower()
+        with self.lock:
+            self._load()
+            key = ("wheels", cls)
+            if key in self.cache:
+                return self.cache[key]
+            entry, out = self.index.get(cls), []
+            if entry and entry.get("wheels"):
+                try:
+                    with zipfile.ZipFile(os.path.join(self.paks_dir, "shared.pak")) as sh:
+                        root = self._body_frame(sh, entry)
+                    if root is not None:                 # wheel Pos is in mesh coordinates
+                        out = [tuple(round(float(v), 3) for v in (np.array(w) - root[3, :3]) @ root[:3, :3].T)
+                               for w in entry["wheels"]]
+                except (OSError, zipfile.BadZipFile, ValueError):
+                    out = []
+            self.cache[key] = out
+            return out
 
     def body_bones(self, cls: str) -> dict[str, tuple[float, float, float]]:
         """Where each physics body of a vehicle sits, in metres in the ROOT body's frame (which the drawings use):

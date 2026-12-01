@@ -209,6 +209,7 @@ class GameReader:
         self.addon_vts: set[int] = set()
         # which physics body the game reports per vehicle class (see vehicle_ident.pick_reported_body)
         self.class_bodies = None                  # callable cls -> {bone: (forward, up, left)}, set by the server
+        self.class_wheels = None                  # callable cls -> [(forward, up, left)] of the class's wheels
         self.wheel_off: int | None = None         # vehicle -> vector of wheels
         self.wheel_vts: set[int] = set()
         self._class_body: dict[str, str] = {}
@@ -634,7 +635,9 @@ class GameReader:
             last, tries = self._body_tries.get(t, (0.0, 0))
             if tries < 3 and now - last > 5:
                 self._body_tries[t] = (now, tries + 1)
-                found, score = vid.pick_reported_body(bones, self._other_bodies(t))
+                wheels = self.class_wheels(cls) if self.class_wheels else []
+                trailer = any(c == cls and k == "trailer" for c, k in self.meshes().values())
+                found, score = vid.pick_reported_body(bones, self._other_bodies(t), wheels=wheels, require_wheel=trailer)
                 if found and score:
                     name = self._class_body[cls] = found
                     self.log(f"vehicle {cls}: reported body is {found} ({score} matches)")
