@@ -53,6 +53,7 @@
     <div id="scalebar"><span id="scalebar-txt"></span><div id="scalebar-bar"></div></div>
     <div id="controls">
       <button id="btn-center" class="btn hidden" aria-label="Recenter on truck"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v4m10 6h-4m-6 10v-4M2 12h4 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0z"/></svg></button>
+      <button id="btn-autozoom" class="btn" role="switch" aria-checked="true" aria-label="Zoom automatically while driving">Auto zoom</button>
       <div class="zoom"><button id="btn-zoom-out" class="btn" aria-label="Zoom out">−</button><button id="btn-zoom-in" class="btn" aria-label="Zoom in">+</button></div>
     </div>
   </div>
@@ -71,6 +72,7 @@
     <section id="editbar" class="hidden" aria-label="Private route editor">
       <div class="edit-head"><strong>Private route</strong><button id="edit-done" class="done">Done</button></div>
       <p id="edit-text" role="status"></p>
+      <div class="row"><span>Show trail</span><button id="trail-toggle" class="toggle" role="switch" aria-label="Show the trail behind your truck" aria-checked="true"><span class="switch-track"></span></button></div>
       <div class="edit-actions"><button id="edit-fetch">Fetch from game</button><button id="edit-clear">Clear route</button></div>
     </section>
   </div>

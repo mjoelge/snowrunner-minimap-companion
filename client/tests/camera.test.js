@@ -57,4 +57,13 @@ require("./env")(`
   // the recentre button resumes at once
   markManual(); V.lastTouch = t; resumeFollow(t); run(1.5, 0, false);
   h.out.push(["recentre button resumes at once", !V.manual && Math.abs(V.ce - pose.e) < 1e-6]);
+  // auto zoom off: the player's zoom stays while the truck is still followed
+  setAutoZoom(false); setMpp(0.5);
+  h.out.push(["auto zoom stored", localStorage.getItem("tn.autozoom") === "0" && Number(localStorage.getItem("tn.mpp")) === 0.5]);
+  S.latest = { valid: true, pose: { speedMps: 20 } };
+  for (let i = 1; i <= 300; i++) updateCamera({ e: i, n: 0 }, 1e6 + i * 100);
+  h.out.push(["auto zoom off: zoom unchanged, camera follows", S.view.mpp === 0.5 && Math.abs(S.view.ce - 300) < 1e-6]);
+  zoomBy(2);
+  h.out.push(["zoom buttons keep following with auto zoom off", S.view.mpp === 1 && S.view.manual === false]);
+  setAutoZoom(true);
 `);

@@ -239,3 +239,10 @@ b.y { color:var(--accent); font-weight:700; }
 #map-credit { position:fixed; left:var(--left); bottom:2px; z-index:1; max-width:60vw; font-size:10px; line-height:1.2;
   color:#fff9; text-shadow:0 0 2px #000; pointer-events:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #map-credit:empty { display:none; }
+
+#btn-autozoom { min-height:44px; padding:0 10px; margin-right:6px; font:700 13px var(--display); text-transform:uppercase;
+  background:var(--surface); border:1px solid var(--line); border-radius:5px; box-shadow:var(--shadow); }
+#btn-autozoom[aria-checked="true"] { border-color:var(--accent); color:var(--accent); }
+#btn-autozoom[aria-checked="false"] { color:var(--muted); }
+#editbar .row { padding:6px 0; }
+.overlay #btn-autozoom { display:none; }

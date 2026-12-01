@@ -84,3 +84,25 @@ def test_marker_progress_from_saves(tmp_path):
     assert p.allows("level_x", {"category": "task", "id": "RU_05_01_BRIDGE_TASK"}, True)
     assert not p.allows("level_x", {"category": "task", "id": "RU_05_01_BRIDGE_TASK"}, False)   # someone else's session
     assert p.allows("level_x", {"category": "fuel", "id": "F"}, False)
+
+
+def test_watchtowers_always_shown_and_route_not_fogged(monkeypatch, tmp_path):
+    """As in the game: watchtowers show in unexplored land; the player's own in-game route is never fog-filtered."""
+    monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
+    from trailnav.api import server
+    from trailnav.telemetry.base import Pose, TelemetryState
+
+    class Live(MockProvider):
+        source = "live"
+
+        def sample(self):
+            return TelemetryState("live", "driving", levelId="level_tx", pose=Pose(0, 0, 0, 0, 0),
+                                  gameRoute=[{"eastM": 9e3, "northM": 9e3}], gameRouteStatus="ok")
+    fog = COVERED                                                          # nothing explored
+    allow = MarkerProgress(None)
+    assert server.poi_shown("level_tx", {"category": "watchtower", "x": 0, "z": 0}, fog, allow, False)
+    assert not server.poi_shown("level_tx", {"category": "fuel", "x": 0, "z": 0}, fog, allow, False)
+    app = server.create_app(Live(level="level_tx"), {}, 8765, lan=False)
+    hub = app.state.hub
+    msg = hub.build_msg()
+    assert msg["gameRoute"] == [{"eastM": 9e3, "northM": 9e3}]            # in unexplored land, still sent

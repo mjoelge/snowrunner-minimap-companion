@@ -301,3 +301,30 @@ def test_session_member_regex_and_local_filter():
 def test_game_route_hidden_when_invalid():
     st = TelemetryState("live", "loading", gameRoute=[{"eastM": 1, "northM": 2}])
     assert st.to_wire()["gameRoute"] is None
+
+
+def test_route_search_picks_the_array_at_the_truck_and_rediscovers_stale_slots(monkeypatch):
+    """Several look-alike arrays: the one whose first slot is at the truck wins; a slot that keeps failing is
+    searched for again (otherwise the phone would report no route for the rest of the session)."""
+    import numpy as np
+    from trailnav.telemetry import game as G
+    r = G.GameReader.__new__(G.GameReader)
+    r.route_slot = r.route_cls = None
+    r.last_route_scan, r.route_bad_since, r.img, r.proc = -1e9, 0.0, None, None
+    r.log = lambda *a: None
+    r._persist = lambda: None
+    starts = {0x1000: (5.0, 0.0, 5.0), 0x2000: (900.0, 0.0, 900.0)}
+    r._data_qwords = lambda: (np.array([0x1000, 0x1008, 0x2000, 0x2008], np.uint64),
+                              np.array([0x5000, (3 << 32) | 3, 0x6000, (3 << 32) | 3], np.uint64))
+    r._route_at = lambda slot, need_points=False: [(1.0, 0.0, 1.0)] if slot in (0x1000, 0x2000) else None
+    monkeypatch.setattr(G, "read_route", lambda p, slot, cls=None: {"start": starts[slot], "cls": 7, "points": [1]})
+    assert r.find_route() == ["route:candidates=2"]                        # ambiguous without the truck position
+    r.img = type("I", (), {"base": 0})()
+    assert r.find_route(near=(0.0, 0.0, 0.0)) == ["route:+0x1000"] and r.route_slot == 0x1000
+    # a slot that keeps failing is forgotten and searched again
+    r.proc = type("P", (), {"read": lambda s, a, n: b"\0" * 8 + (b"\x01\0\0\0" * 2)})()
+    r._route_at = lambda slot, need_points=False: None
+    r.last_route_scan = 1e12                                               # no immediate rescan
+    assert r.route((0.0, 0.0, 0.0)) is None and r.route_slot == 0x1000     # tolerated briefly
+    r.route_bad_since -= G.ROUTE_BAD_S + 1
+    assert r.route((0.0, 0.0, 0.0)) is None and r.route_slot is None

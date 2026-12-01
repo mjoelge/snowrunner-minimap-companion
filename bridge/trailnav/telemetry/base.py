@@ -46,6 +46,7 @@ class TelemetryState:
     cargo: list[dict] | None = None
     sessionPlayers: list[str] | None = None   # remote multiplayer nicknames (best effort), never IDs
     gameRoute: list[dict] | None = None       # destination points placed on the in-game map (local player)
+    gameRouteStatus: str | None = None        # "ok" | "not_found" (why gameRoute is missing)
     capturedMono: float = field(default_factory=time.monotonic)
     capturedAtUnixMs: int = field(default_factory=lambda: int(time.time() * 1000))
 

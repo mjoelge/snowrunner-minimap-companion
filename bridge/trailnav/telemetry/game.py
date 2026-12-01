@@ -58,6 +58,8 @@ ROUTE_CLS_OFF = 0x30
 ROUTE_TYPES = (0, 1, 2)
 MAP_UNIT_M = 150.0
 MAX_ROUTE = 4096
+ROUTE_NEAR_M = 60.0          # slot 0 of the real route lies this close to the driven truck
+ROUTE_BAD_S = 10.0           # a route slot that keeps failing this long is searched for again
 HANDLE_MASK = 0xFF00_FFFF_FFFF_FFFF   # the game strips bits 48..55 (tag byte) from object handles
 USER_TOP = 0x7FFF_FFFF_FFFF
 PTR_MASK = 0x0000_FFFF_FFFF_FFFF      # only for display/diagnostics; validation uses HANDLE_MASK
@@ -71,7 +73,8 @@ def handle_ptr(h: int) -> int | None:
 
 def read_route(proc, slot: int, vec_cls: int | None = None) -> dict | None:
     """Validated snapshot of the route array, or None if `slot` doesn't hold one.
-    Returns {"data", "count", "capacity", "cls", "points": [{"addr", "xyz", "type"}...]} for slots 1..n-1."""
+    Returns {"data", "count", "capacity", "cls", "start", "points": [{"addr", "xyz", "type"}...]} for slots 1..n-1
+    ("start" is slot 0, the route's start near the truck)."""
     head = proc.read(slot, 16)
     if not head:
         return None
@@ -79,7 +82,7 @@ def read_route(proc, slot: int, vec_cls: int | None = None) -> dict | None:
     # the game dereferences the backing pointer directly (no tag stripping)
     if not (0 <= count <= cap <= MAX_ROUTE) or (count and not 0x10000 < data < USER_TOP):
         return None
-    out = {"data": data, "count": count, "capacity": cap, "cls": vec_cls, "points": []}
+    out = {"data": data, "count": count, "capacity": cap, "cls": vec_cls, "start": None, "points": []}
     if count == 0:
         return out
     raw = proc.read(data, ROUTE_SLOT * count)
@@ -100,7 +103,9 @@ def read_route(proc, slot: int, vec_cls: int | None = None) -> dict | None:
         xyz = tuple(c * MAP_UNIT_M for c in struct.unpack("<3f", v))
         if not all(math.isfinite(c) for c in xyz) or max(abs(xyz[0]), abs(xyz[2])) > MAX_ABS_COORD:
             return None
-        if i >= 1:
+        if i == 0:
+            out["start"] = xyz
+        else:
             out["points"].append({"index": i, "obj": obj, "addr": obj + ROUTE_VEC_OFF, "xyz": xyz, "type": typ,
                                   "bytes": v})
     return out
@@ -193,6 +198,7 @@ class GameReader:
         self.route_slot: int | None = None        # address of the static route array header
         self.route_cls: int | None = None         # Vector3d class pointer, learned on discovery
         self.last_route_scan = 0.0
+        self.route_bad_since = 0.0
         self.fog: SessionFog | None = None
         self.names: SessionNames | None = None
         self.session_id: str | None = None
@@ -476,13 +482,22 @@ class GameReader:
                 return None                            # Vector3d class descriptor lives in the image
         return [p["xyz"] for p in r["points"]]
 
-    def find_route(self) -> list[str]:
-        """Locate the static route array (needs at least one destination point placed in game)."""
+    def find_route(self, near: tuple | None = None) -> list[str]:
+        """Locate the static route array (needs at least one destination point placed in game). `near` (the truck's
+        raw position) picks between several look-alike arrays: the route's first slot sits at the truck."""
         addrs, vals = self._data_qwords()
         hdr = vals[1:]
         cnt, cap = (hdr & np.uint64(0xFFFFFFFF)), (hdr >> np.uint64(32))
         cand = np.nonzero((cnt >= 2) & (cnt <= cap) & (cap <= MAX_ROUTE))[0]
         hits = [int(addrs[i]) for i in cand.tolist() if self._route_at(int(addrs[i]), need_points=True)]
+        if len(hits) > 1 and near:
+            close = []
+            for h in hits:
+                r = read_route(self.proc, h)
+                if r and r["start"] and math.hypot(r["start"][0] - near[0], r["start"][2] - near[2]) < ROUTE_NEAR_M:
+                    close.append(h)
+            if len(close) == 1:
+                hits = close
         if len(hits) == 1:
             self.route_slot = hits[0]
             r = read_route(self.proc, hits[0])
@@ -491,18 +506,25 @@ class GameReader:
             return [f"route:+0x{hits[0] - self.img.base:x}"]
         return [f"route:candidates={len(hits)}"]
 
-    def route(self) -> list[tuple[float, float, float]] | None:
+    def route(self, near: tuple | None = None) -> list[tuple[float, float, float]] | None:
+        """In-game destination points, or None when the route hasn't been located (see find_route)."""
         if not self.route_slot:
             if time.monotonic() - self.last_route_scan > 15:
                 self.last_route_scan = time.monotonic()
-                self.log("route: " + " ".join(self.find_route()))
+                self.log("route: " + " ".join(self.find_route(near)))
             if not self.route_slot:
                 return None
         pts = self._route_at(self.route_slot)
         if pts is None:
+            now = time.monotonic()
+            self.route_bad_since = self.route_bad_since or now
             head = self.proc.read(self.route_slot, 16)
-            if not head or not (lambda c, k: c <= k <= MAX_ROUTE)(*struct.unpack("<II", head[8:])):
-                self.route_slot = None                 # layout changed: rediscover
+            if (not head or not (lambda c, k: c <= k <= MAX_ROUTE)(*struct.unpack("<II", head[8:]))
+                    or now - self.route_bad_since > ROUTE_BAD_S):       # stale or wrong slot: search again
+                self.route_slot = self.route_cls = None
+                self.route_bad_since = 0.0
+        else:
+            self.route_bad_since = 0.0
         return pts
 
     # ------------------------------------------------------------------ vehicle identity
@@ -715,7 +737,7 @@ class GameReader:
         out["origin"] = self.body_origin(truck, out["model"])
         local = next((v for v in out["vehicles"] or () if v["local"]), None)
         out["cargo"] = local["cargo"] if local else self.cargo_on(truck, pos)
-        out["route"] = self.route()
+        out["route"] = self.route(pos)
         return out
 
 
@@ -877,5 +899,6 @@ class GameProvider(TelemetryProvider):
                             truckKey=f"{truck:x}", truckModel=raw.get("model"), cargo=cargo,
                             truckOrigin=[round(x, 3) for x in raw["origin"]] if any(raw.get("origin") or ()) else None,
                             reasons=reasons, vehicles=vehicles,
-                            sessionPlayers=remote or None, gameRoute=game_route)
+                            sessionPlayers=remote or None, gameRoute=game_route,
+                            gameRouteStatus="ok" if game_route is not None else "not_found")
         self._publish(st)

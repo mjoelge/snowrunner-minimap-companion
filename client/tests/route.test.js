@@ -49,6 +49,16 @@ require("./env")(`
   h.out.push(["older stored formats load", phoneRoute("level_old").length === 1 && phoneRoute("level_old2")[0].northM === 8]);
   phoneRoute(L);
   S.latest = g([]);
+  // why a route is missing: driving without a located route says so (not "you're not driving")
+  S.latest = Object.assign(st(0, 0), { gameRoute: null }); fetchRoute();
+  h.out.push(["driving, route not found: says to place a point", document.getElementById("edit-text").textContent.startsWith("No in-game route found")]);
+  // 6) the trail keeps the last 5 km only, and can be switched off
+  S.trail = []; S.trailM = 0; S.trailKey = null;
+  for (let i = 0; i <= 3000; i++) onState(Object.assign(st(i * 3, 0), { type: "state", levelId: L }));
+  h.out.push(["trail capped at 5 km", S.trailM <= 5000 && S.trailM > 4990 && S.trail[S.trail.length - 1][0] === 9000]);
+  document.getElementById("trail-toggle").onclick();
+  h.out.push(["trail switch stored", S.showTrail === false && localStorage.getItem("tn.trail") === "0"]);
+  S.latest = g([]);
   // 5) edit bar
   updateEditBar();
   h.out.push(["edit bar counts", document.getElementById("edit-text").textContent.startsWith("2 waypoints")]);

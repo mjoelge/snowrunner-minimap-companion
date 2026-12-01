@@ -146,6 +146,13 @@ class MapService:
         return out
 
 
+def poi_shown(level: str, p: dict, fog, progress, local_progress: bool) -> bool:
+    """Live map markers: watchtowers always (as on the in-game map); the rest once explored and discovered."""
+    if p["category"] == "watchtower":
+        return True
+    return fog.value(p["x"], p["z"]) == 255 and progress.allows(level, p, local_progress)
+
+
 def public_manifest(m: dict) -> dict:
     """Manifest with an affine public(east,north) -> pixel (at maxZoom) transform."""
     (m00, m01), (m10, m11) = game_mod.RAW_TO_PUBLIC
@@ -230,8 +237,6 @@ class Hub:
             if d.get("cargo"):
                 shown = {"self"} | {v["id"] for v in d.get("vehicles") or ()}
                 d["cargo"] = [c for c in d["cargo"] if c["on"] in shown and visible(c)]
-            if d.get("gameRoute") and not all(visible(p) for p in d["gameRoute"]):
-                d["gameRoute"] = None
         sig = (st.status, st.levelId, st.truckKey, st.sessionId, tuple(st.reasons[:1]))
         if sig != self._last_sig:
             self._last_sig = sig
@@ -546,8 +551,7 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
                 "name": name_for(p, strings or {}),
                 "eastM": round(m00 * p["x"] + m01 * p["z"], 2),
                 "northM": round(m10 * p["x"] + m11 * p["z"], 2)} for p in poi_cache[key]
-               if provider.source != "live" or (fog.value(p["x"], p["z"]) == 255
-                   and hub.progress.allows(level, p, hub.local_progress))]
+               if provider.source != "live" or poi_shown(level, p, fog, hub.progress, hub.local_progress)]
         return JSONResponse({"levelId": level, "mapRevision": hub.revision(level, m["mapRevision"]),
                              "categories": CATEGORY_ORDER, "pois": out}, headers={"Cache-Control": "no-store"})
 

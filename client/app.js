@@ -3,6 +3,7 @@
 "use strict";
 
 const API = "/api/v1";
+const TRAIL_MAX_M = 5000;
 const STALE_MS = 1000, LOST_MS = 5000, INTERP_DELAY_MS = 120, MAX_INTERP_JUMP_M = 30;
 const params = new URLSearchParams(location.search);
 const OVERLAY = params.get("overlay") === "1";
@@ -30,12 +31,15 @@ const S = {
   tiles: new Map(),       // url -> {img, ok, used}
   // camera: centre in world metres (ce, cn) and zoom in metres per CSS px (independent of the map's resolution)
   view: { mode: localStorage.getItem("tn.mode") || "heading", mpp: 0.2, ce: null, cn: null,
-          manual: false, lastTouch: 0, movingSince: 0, resume: null, speed: 0, zooming: false, lastT: 0 },
-  trail: [], trailKey: null,
+          manual: false, lastTouch: 0, movingSince: 0, resume: null, speed: 0, zooming: false, lastT: 0,
+          autoZoom: stored("tn.autozoom", "1") === "1" },
+  trail: [], trailM: 0, trailKey: null,
+  showTrail: stored("tn.trail", "1") === "1",
   dpr: 1, w: 0, h: 0,
 };
 
 function safeStore(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+function stored(k, dflt) { try { const v = localStorage.getItem(k); return v === null ? dflt : v; } catch (_) { return dflt; } }
 
 // ------------------------------------------------------------------ layers / marker styles
 const LAYERS = [
@@ -199,10 +203,14 @@ function onState(d) {
   trackFleet(d, now, key);
   if (S.samples.length > 20) S.samples.shift();
   // trail (reset on level / truck / session change)
-  if (S.trailKey !== key) { S.trail = []; S.trailKey = key; }
+  if (S.trailKey !== key) { S.trail = []; S.trailM = 0; S.trailKey = key; }
   const last = S.trail[S.trail.length - 1];
   if (!last || Math.hypot(last[0] - p.eastM, last[1] - p.northM) > 2) {
-    S.trail.push([p.eastM, p.northM]); if (S.trail.length > 3000) S.trail.shift();
+    S.trailM += last ? Math.hypot(last[0] - p.eastM, last[1] - p.northM) : 0;
+    S.trail.push([p.eastM, p.northM]);
+    while (S.trail.length > 2 && S.trailM > TRAIL_MAX_M) {                // keep the last 5 km driven
+      const [a, b] = S.trail; S.trailM -= Math.hypot(a[0] - b[0], a[1] - b[1]); S.trail.shift();
+    }
   }
 }
 
@@ -256,7 +264,10 @@ function autoMpp(kmh) {
   return T[T.length - 1][1];
 }
 const easeInOut = (u) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
-function setMpp(mpp) { S.view.mpp = Math.max(MPP_MIN, Math.min(MPP_MAX, mpp)); }
+function setMpp(mpp) {
+  S.view.mpp = Math.max(MPP_MIN, Math.min(MPP_MAX, mpp));
+  if (!S.view.autoZoom && !OVERLAY) safeStore("tn.mpp", String(S.view.mpp));   // the player's own zoom is remembered
+}
 function markManual() {
   const V = S.view; V.manual = true; V.resume = null; V.lastTouch = performance.now();
 }
@@ -279,6 +290,7 @@ function updateCamera(pose, now) {
     if (u >= 1) V.resume = null;
   } else { V.resume = null; V.ce = pose.e; V.cn = pose.n; }
   if (OVERLAY) return;                                            // the PC overlay keeps its own zoom setting
+  if (!V.autoZoom) { V.zooming = V.resumeZoom = false; return; }      // the player's zoom stays; only the truck is followed
   // speed zoom in log space with hysteresis (no "breathing") and a rate limit (never drastic)
   const diff = Math.log(autoMpp(V.speed * 3.6) / V.mpp);
   if (V.resumeZoom && Math.abs(diff) < 0.02) V.resumeZoom = false;     // back from a manual zoom: normal pace
@@ -392,7 +404,7 @@ function frame() {
   const vp = viewParams(m, pose);
   drawTiles(level, m, vp);
   // trail
-  if (S.trail.length > 1) {
+  if (S.showTrail && S.trail.length > 1) {
     ctx.beginPath();
     S.trail.forEach(([e, n], i) => { const [X, Y] = pxToScreen(vp, ...toPx(m, e, n)); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
     ctx.strokeStyle = "rgba(47,155,255,0.55)"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke();
@@ -712,12 +724,6 @@ function drawFleet(fleet, group) {
     const r = it.e ? (Math.max(...it.e.m.bounds.map(Math.abs)) + Math.hypot(...(it.o || [0, 0]))) * cssPerM * it.k + 20 : 30;
     if (it.X < -r || it.Y < -r || it.X > S.w + r || it.Y > S.h + r) continue;
     const ang = screenAngle(vp, dirPx(m, it.h));
-    if (it.e && it.id === "self") {          // soft halo so the player's own truck is easy to find
-      const [x0, x1, y0, y1] = it.e.m.bounds, s = cssPerM * it.k, f = screenDir(vp, m, it.h), rt = screenDir(vp, m, it.h + 90);
-      const cf = ((x0 + x1) / 2 + it.o[0]) * s, cr = -((y0 + y1) / 2 + it.o[1]) * s;   // model centre on screen
-      ctx.beginPath(); ctx.arc(it.X + f[0] * cf + rt[0] * cr, it.Y + f[1] * cf + rt[1] * cr, Math.max(18, (modelLen(it.e) / 2) * s + 8), 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(47,155,255,0.2)"; ctx.fill();
-    }
     if (it.e && !(it.style === "parked" && modelLen(it.e) * cssPerM * it.k < PARKED_MIN_PX)) {
       drawModel(it.e, it.X, it.Y, it.h, m, vp, it.k, it.style, it.alpha, it.o, it.bend);
     } else if (it.kind !== "cargo") {
@@ -829,8 +835,25 @@ canvas.addEventListener("contextmenu", (ev) => { ev.preventDefault(); });
 canvas.addEventListener("wheel", (ev) => { ev.preventDefault(); markManual(); setMpp(S.view.mpp * Math.pow(1.0015, ev.deltaY)); }, { passive: false });
 function dist2() { const [a, b] = [...pointers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; }
 
-$("btn-zoom-in").onclick = () => { markManual(); setMpp(S.view.mpp / 1.5); };
-$("btn-zoom-out").onclick = () => { markManual(); setMpp(S.view.mpp * 1.5); };
+// With auto zoom off the buttons just set the zoom (the map keeps following); the choice is remembered.
+function zoomBy(f) {
+  if (S.view.autoZoom) markManual();
+  setMpp(S.view.mpp * f);
+}
+$("btn-zoom-in").onclick = () => zoomBy(1 / 1.5);
+$("btn-zoom-out").onclick = () => zoomBy(1.5);
+function setAutoZoom(on) {
+  S.view.autoZoom = on; safeStore("tn.autozoom", on ? "1" : "0"); if (!on) setMpp(S.view.mpp);
+  $("btn-autozoom").setAttribute("aria-checked", String(on));
+}
+$("btn-autozoom").onclick = () => setAutoZoom(!S.view.autoZoom);
+$("btn-autozoom").setAttribute("aria-checked", String(S.view.autoZoom));
+if (!S.view.autoZoom) { const z = Number(stored("tn.mpp", "")); if (z > 0) setMpp(z); }
+$("trail-toggle").onclick = () => {
+  S.showTrail = !S.showTrail; safeStore("tn.trail", S.showTrail ? "1" : "0");
+  $("trail-toggle").setAttribute("aria-checked", String(S.showTrail));
+};
+$("trail-toggle").setAttribute("aria-checked", String(S.showTrail));
 $("btn-center").onclick = () => resumeFollow(performance.now());
 $("btn-compass").onclick = () => { S.view.mode = S.view.mode === "heading" ? "north" : "heading"; safeStore("tn.mode", S.view.mode); };
 $("btn-wp").onclick = () => setEdit(!S.editGame);
@@ -867,8 +890,9 @@ function gameRouteNow(d) {          // the in-game chain without pool points par
 // One way only: the in-game route replaces the phone's waypoints. Nothing is ever written to the game.
 function fetchRoute() {
   const d = S.latest; if (!d || !d.levelId) return;
-  if (!d.valid || !Array.isArray(d.gameRoute)) {
-    editMsg("The in-game route is only available while you're driving on this map.", true); return;
+  if (!d.valid) { editMsg("The in-game route can only be read while you're driving.", true); return; }
+  if (!Array.isArray(d.gameRoute)) {
+    editMsg("No in-game route found yet. Add a point on the in-game map, wait a few seconds and try again.", true); return;
   }
   const gr = gameRouteNow(d);
   if (!gr.length) { editMsg("There's no route on the in-game map to fetch.", true); return; }
@@ -1339,7 +1363,7 @@ $("pc-zout").onclick = () => S.display && patchDisplay({ scale: Math.max(0.05, S
 async function showPairing() {
   const body = $("pair-body"); body.textContent = "Getting pairing code…"; $("pairsheet").showModal();
   let info; try { info = await api("/pairing"); } catch (_) { body.textContent = "Could not get a pairing code."; return; }
-  if (!info.lan) { body.textContent = "Phone access is off. Restart the bridge with --lan to allow phones on your trusted Wi-Fi."; return; }
+  if (!info.lan) { body.textContent = "Phone access is off. Close the app and start it with “Start with phone access” (or the --lan option) to allow phones on your trusted Wi-Fi."; return; }
   const img = document.createElement("img"); img.alt = "Pairing QR code";
   img.src = `${API}/pairing/qr.svg?url=${encodeURIComponent(info.url)}`;
   const p = document.createElement("p"); p.textContent = `Scan with your phone (same Wi-Fi). Code expires in ${Math.round(info.expiresInS / 60)} min and works once.`;
