@@ -537,6 +537,7 @@ function drawParked(X, Y) {
 // vehicle, seen from above (bridge /api/v1/models/<class>, built from the player's own install). Until a drawing
 // is known (or when the game doesn't say which vehicle it is) the old arrow / square is drawn instead.
 const MODEL_REV = 3;            // bump when the bridge's drawings change (they are cached for an hour)
+const JACKKNIFE_DEG = 160;       // live: a towed trailer reached 136 deg to its truck in a very tight turn
 const MIN_TRUCK_PX = 30, VEH_REF_M = 7, PARKED_MAX_K = 3, PARKED_MIN_PX = 9, HITCH_M = 2.5;
 function segDist(p, a, b) {            // metres from point p to segment a-b (east/north pairs)
   const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
@@ -658,7 +659,7 @@ function buildFleet(d, m, vp, pose, fresh) {
     let best = null, bd = Infinity;
     for (const tr of trucks) {
       const a = tr.id === "self" ? pose : interpPose(S.fleetSamples.get("v:" + tr.id));
-      if (!a || Math.abs(angDiff(a.h, b.h)) > 120) continue;
+      if (!a || Math.abs(angDiff(a.h, b.h)) > JACKKNIFE_DEG) continue;
       const [x0, x1] = tr.e.m.bounds, rear = along(a, tr.e, x0 + tr.o[0]), mid = along(a, tr.e, (x0 + x1) / 2 + tr.o[0]);
       let dist = segDist(front, rear, mid);
       const bend = drawbarBend(t, b, tr, a);            // a swivelling drawbar reaches the truck even in tight turns

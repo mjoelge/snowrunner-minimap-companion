@@ -72,4 +72,13 @@ require("./env")(`
   const tip = [piv[0] + len * Math.sin(rad(26 - bd.angle)), piv[1] + len * Math.cos(rad(26 - bd.angle))];
   const hitchW = at(lp, 98, -2.155 - 4.765, 0);
   h.out.push(["bent drawbar ends at the truck's hitch", Math.hypot(tip[0] - hitchW[0], tip[1] - hitchW[1]) < 0.05]);
+  // live: a 136 degree jackknife (sample from the same drive) must stay hitched
+  const jk = { valid: true, truckModel: "mack_defense_m917", truckOrigin: [-4.765, 0], cargo: [],
+    vehicles: [{ id: "jk", eastM: 264.5, northM: -529.8, headingDeg: 26, kind: "parked", model: "trailer_flatbed_ramps_4" }] };
+  const th = 26 + 136, P = at({ e: 264.5, n: -529.8 }, 26, 8.285, 0);
+  const Ht = [P[0] + 2.9 * Math.sin(rad(26 + 60)), P[1] + 2.9 * Math.cos(rad(26 + 60))];      // hitch 2.9 m from the pivot
+  const back = 6.92, jp = { e: Ht[0] + back * Math.sin(rad(th)), n: Ht[1] + back * Math.cos(rad(th)), h: th };
+  trackFleet(jk, performance.now(), "k3");
+  const fj = buildFleet(jk, m, { ...vp, s: 20, C: [0, 0], pc: [0, 0] }, jp, true);
+  h.out.push(["very tight turn (136 deg) stays hitched", !!fj.items.find((i) => i.id === "jk").anchor]);
 `);
