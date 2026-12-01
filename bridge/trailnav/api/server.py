@@ -33,6 +33,7 @@ from ..maps.exploration import COVERED, MarkerProgress
 from ..telemetry.session import local_steam_id
 from ..maps import extract
 from ..maps import satellite as sat_mod
+from ..maps.download import MapDownloader
 from ..maps.inventory import find_install, level_names, level_paks, save_dir, strings_text
 from ..maps.pois import CATEGORY_ORDER, name_for, string_table
 from ..navigation.display import DisplayState

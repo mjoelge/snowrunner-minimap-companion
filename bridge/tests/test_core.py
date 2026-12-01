@@ -333,3 +333,18 @@ def test_route_search_picks_the_array_at_the_truck_and_rediscovers_stale_slots(m
     r._route_at = lambda slot, need_points=False: [] if slot == 0x2000 else [(1.0, 0.0, 1.0)]
     r._data_qwords = lambda: (np.array([0x1000, 0x1008], np.uint64), np.array([0x5000, (3 << 32) | 3], np.uint64))
     assert r.route((0.0, 0.0, 0.0)) == [(1.0, 0.0, 1.0)] and r.route_slot == 0x1000
+
+
+@pytest.mark.parametrize("downloads", [True, False])
+def test_serve_startup_runs(monkeypatch, tmp_path, downloads):
+    """`serve` builds the whole app (as the packaged app does, which also downloads maps) without a game."""
+    import argparse
+    import uvicorn
+    from trailnav.api import server
+    monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
+    monkeypatch.setattr(server, "find_install", lambda *a: None)
+    started = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: started.append(app))
+    server.run(argparse.Namespace(provider="mock", replay_file=None, lan=False, host="127.0.0.1", port=8765, rate=10,
+                                  record=None, satellite=str(tmp_path), map_downloads=downloads, game_dir=None))
+    assert started and (started[0].state.maps.downloader is not None) == downloads
