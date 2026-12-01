@@ -64,6 +64,30 @@ require("./env")(`
   for (let i = 1; i <= 300; i++) updateCamera({ e: i, n: 0 }, 1e6 + i * 100);
   h.out.push(["auto zoom off: zoom unchanged, camera follows", S.view.mpp === 0.5 && Math.abs(S.view.ce - 300) < 1e-6]);
   zoomBy(2);
-  h.out.push(["zoom buttons keep following with auto zoom off", S.view.mpp === 1 && S.view.manual === false]);
+  h.out.push(["zoom button glides: not an instant jump", S.view.mpp === 0.5 && !!S.view.zoomAnim]);
+  const za = S.view.zoomAnim;
+  updateCamera({ e: 300, n: 0 }, za.t0 + ZOOM_ANIM_MS / 2);
+  h.out.push(["zoom button glides: halfway is between, in log space", Math.abs(S.view.mpp - 0.5 * Math.SQRT2) < 1e-9]);
+  zoomBy(2);                                                          // pressed again mid-glide: adds up
+  h.out.push(["repeated presses add up", Math.abs(S.view.zoomAnim.to - 2) < 1e-9]);
+  updateCamera({ e: 300, n: 0 }, za.t0 + 5000);
+  h.out.push(["zoom buttons keep following with auto zoom off", S.view.mpp === 2 && !S.view.zoomAnim && S.view.manual === false &&
+    Number(localStorage.getItem("tn.mpp")) === 2]);
+  zoomBy(0.5); updateCamera({ e: 300, n: 0 }, S.view.zoomAnim.t0 + 5000);
+  h.out.push(["back to 1", S.view.mpp === 1]);
+  zoomBy(2); setMpp(0.7);                                             // wheel / pinch cancels a running glide
+  h.out.push(["direct zoom cancels the glide", S.view.mpp === 0.7 && !S.view.zoomAnim]);
+  // heading up <-> north up turns smoothly (the camera rotation and the truck offset are blended)
+  const mf = { metersPerPx: 1, widthPx: 1000, heightPx: 1000, publicToPixel: [1, 0, 0, 0, -1, 0] };
+  S.w = 400; S.h = 800; S.view.ce = 0; S.view.cn = 0;
+  setMode("heading", false);
+  const hp = { e: 0, n: 0, h: 90 }, vH = viewParams(mf, hp);
+  setMode("north", true);
+  const t0 = S.view.turnAnim.t0, vMid = (updateCamera(hp, t0 + TURN_ANIM_MS / 2), viewParams(mf, hp));
+  updateCamera(hp, t0 + 5000); const vN = viewParams(mf, hp);
+  h.out.push(["compass: heading up is rotated, north up is not", Math.abs(vH.theta - vN.theta) > 1 && Math.abs(vN.theta + Math.PI / 2 - Math.PI / 2) < 1e-9 + 2 * Math.PI]);
+  h.out.push(["compass: halfway view is in between", Math.abs(vMid.theta - (vH.theta + vN.theta) / 2) < 1e-6 || Math.abs(Math.abs(vMid.theta - vN.theta) - Math.abs(vH.theta - vN.theta) / 2) < 1e-6]);
+  h.out.push(["compass: truck offset glides too", vMid.C[1] > vN.C[1] && vMid.C[1] < vH.C[1] && vN.C[1] === 400 && !S.view.turnAnim]);
+  h.out.push(["mode is remembered", localStorage.getItem("tn.mode") === "north"]);
   setAutoZoom(true);
 `);

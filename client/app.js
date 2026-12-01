@@ -30,7 +30,7 @@ const S = {
   manifests: {},          // levelId -> manifest | "loading" | "error"
   tiles: new Map(),       // url -> {img, ok, used}
   // camera: centre in world metres (ce, cn) and zoom in metres per CSS px (independent of the map's resolution)
-  view: { mode: localStorage.getItem("tn.mode") || "heading", mpp: 0.2, ce: null, cn: null,
+  view: { mode: localStorage.getItem("tn.mode") || "heading", blend: (localStorage.getItem("tn.mode") || "heading") === "heading" ? 1 : 0, zoomAnim: null, turnAnim: null, mpp: 0.2, ce: null, cn: null,
           manual: false, lastTouch: 0, movingSince: 0, resume: null, speed: 0, zooming: false, lastT: 0,
           autoZoom: stored("tn.autozoom", "1") === "1" },
   trail: [], trailM: 0, trailKey: null,
@@ -185,7 +185,7 @@ function connect() {
 
 function onDisplay(d) {
   S.display = d;
-  if (OVERLAY) { S.view.mode = d.pcMinimap.mode; S.view.mpp = RELIEF_MPP / d.pcMinimap.scale; }
+  if (OVERLAY) { setMode(d.pcMinimap.mode, false); S.view.mpp = RELIEF_MPP / d.pcMinimap.scale; }
 }
 
 function onState(d) {
@@ -273,9 +273,35 @@ function autoMpp(kmh) {
   return T[T.length - 1][1];
 }
 const easeInOut = (u) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
-function setMpp(mpp) {
-  S.view.mpp = Math.max(MPP_MIN, Math.min(MPP_MAX, mpp));
-  if (!S.view.autoZoom && !OVERLAY) safeStore("tn.mpp", String(S.view.mpp));   // the player's own zoom is remembered
+const ZOOM_ANIM_MS = 320, TURN_ANIM_MS = 600;
+function setMpp(mpp, animating) {
+  const V = S.view;
+  if (!animating) V.zoomAnim = null;                                // a wheel / pinch / direct set takes over
+  V.mpp = Math.max(MPP_MIN, Math.min(MPP_MAX, mpp));
+  if (!animating && !V.autoZoom && !OVERLAY) safeStore("tn.mpp", String(V.mpp));   // the player's own zoom is remembered
+}
+// button zoom and the heading-up / north-up switch glide instead of jumping
+function zoomTo(mpp, now) {
+  const V = S.view, to = Math.max(MPP_MIN, Math.min(MPP_MAX, mpp));
+  V.zoomAnim = { t0: now == null ? performance.now() : now, from: V.mpp, to };
+}
+function setMode(mode, animate) {
+  const V = S.view; V.mode = mode; if (!OVERLAY) safeStore("tn.mode", mode);
+  const to = mode === "heading" ? 1 : 0;
+  if (animate) V.turnAnim = { t0: performance.now(), from: V.blend, to }; else { V.turnAnim = null; V.blend = to; }
+}
+function stepAnimations(now) {
+  const V = S.view, z = V.zoomAnim, t = V.turnAnim;
+  if (z) {
+    const u = Math.min(1, (now - z.t0) / ZOOM_ANIM_MS);
+    setMpp(u >= 1 ? z.to : z.from * Math.pow(z.to / z.from, easeInOut(u)), true);
+    if (u >= 1) { V.zoomAnim = null; if (!V.autoZoom && !OVERLAY) safeStore("tn.mpp", String(V.mpp)); }
+  }
+  if (t) {
+    const u = Math.min(1, (now - t.t0) / TURN_ANIM_MS);
+    V.blend = u >= 1 ? t.to : t.from + (t.to - t.from) * easeInOut(u);
+    if (u >= 1) V.turnAnim = null;
+  }
 }
 function markManual() {
   const V = S.view; V.manual = true; V.resume = null; V.lastTouch = performance.now();
@@ -285,6 +311,7 @@ function resumeFollow(now) {
 }
 function updateCamera(pose, now) {
   const V = S.view, dt = V.lastT ? Math.min(0.1, (now - V.lastT) / 1000) : 0; V.lastT = now;
+  stepAnimations(now);
   const d = S.latest, live = d && d.valid && d.pose && Number.isFinite(d.pose.speedMps) ? Math.abs(d.pose.speedMps) : 0;
   V.speed += (live - V.speed) * (1 - Math.exp(-dt / 3.0));               // slow: drives the zoom
   V.moveSpeed = (V.moveSpeed || 0) + (live - (V.moveSpeed || 0)) * (1 - Math.exp(-dt / 1.0));   // quick: "moving?"
@@ -315,11 +342,13 @@ function updateCamera(pose, now) {
 // pixel -> screen:  screen = C + L (p - pc),  L = s * R(theta) * F,  F = diag(1, mirror ? -1 : 1)
 // A mirrored affine (det > 0 with y-down pixels) would otherwise show east/west swapped.
 function viewParams(m, pose) {
-  const W = S.w, H = S.h, heading = S.view.mode === "heading" && pose;
-  const C = heading ? [W / 2, H * 0.64] : [W / 2, H / 2];
+  const W = S.w, H = S.h, b = pose ? S.view.blend : 0;           // 1 = heading up, 0 = north up, between while turning
+  const C = [W / 2, H / 2 + H * 0.14 * b];
   const A = m.publicToPixel, mirror = (A[0] * A[4] - A[1] * A[3]) > 0, fy = mirror ? -1 : 1;
-  const v = heading ? dirPx(m, pose.h) : dirPx(m, 0);
-  const theta = -Math.PI / 2 - Math.atan2(fy * v[1], v[0]);
+  const thetaFor = (hdg) => { const v = dirPx(m, hdg); return -Math.PI / 2 - Math.atan2(fy * v[1], v[0]); };
+  const thN = thetaFor(0);
+  let theta = thN;
+  if (b > 0) { let d = thetaFor(pose.h) - thN; d = Math.atan2(Math.sin(d), Math.cos(d)); theta = thN + d * b; }
   const pc = S.view.ce != null ? toPx(m, S.view.ce, S.view.cn) : [m.widthPx / 2, m.heightPx / 2];
   const s = m.metersPerPx / S.view.mpp, c = Math.cos(theta), sn = Math.sin(theta);
   const L = [s * c, -s * sn * fy, s * sn, s * c * fy];       // row-major 2x2
@@ -925,7 +954,8 @@ function dist2() { const [a, b] = [...pointers.values()]; return Math.hypot(a[0]
 // With auto zoom off the buttons just set the zoom (the map keeps following); the choice is remembered.
 function zoomBy(f) {
   if (S.view.autoZoom) markManual();
-  setMpp(S.view.mpp * f);
+  const V = S.view;
+  zoomTo((V.zoomAnim ? V.zoomAnim.to : V.mpp) * f);                // repeated presses add up
 }
 $("btn-zoom-in").onclick = () => zoomBy(1 / 1.5);
 $("btn-zoom-out").onclick = () => zoomBy(1.5);
@@ -942,7 +972,7 @@ $("trail-toggle").onclick = () => {
 };
 $("trail-toggle").setAttribute("aria-checked", String(S.showTrail));
 $("btn-center").onclick = () => resumeFollow(performance.now());
-$("btn-compass").onclick = () => { S.view.mode = S.view.mode === "heading" ? "north" : "heading"; safeStore("tn.mode", S.view.mode); };
+$("btn-compass").onclick = () => setMode(S.view.mode === "heading" ? "north" : "heading", true);
 $("btn-wp").onclick = () => setEdit(!S.editGame);
 $("btn-phone").onclick = showPairing;
 
