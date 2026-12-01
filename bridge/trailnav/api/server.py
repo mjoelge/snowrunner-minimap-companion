@@ -63,9 +63,10 @@ def lan_ip() -> str | None:
 class MapService:
     """Lazily builds level rasters off the sample loop; tracks readiness per level."""
 
-    def __init__(self, paks: dict[str, str], log=print, satellite: dict[str, str] | None = None):
+    def __init__(self, paks: dict[str, str], log=print, satellite: dict[str, str] | None = None, downloader=None):
         self.paks = paks
         self.log = log
+        self.downloader = downloader             # fetches missing satellite maps (see maps/download.py)
         self.satellite = satellite or {}         # level -> local satellite TIFF (preferred when it checks out)
         self.status: dict[str, dict] = {}
         self.lock = threading.Lock()
@@ -102,7 +103,20 @@ class MapService:
                     threading.Thread(target=self._build, args=(level,), daemon=True).start()
         with self.lock:
             self.status.setdefault(level, st)
-            return self.status[level]
+            out = self.status[level]
+        if self.downloader and level in self.paks and level not in self.satellite and self.downloader.wanted(level):
+            threading.Thread(target=self._download, args=(level,), daemon=True).start()
+        return out
+
+    def _download(self, level):
+        path = self.downloader.fetch(level)
+        if path:
+            self.satellite[level] = path
+            while self.status.get(level, {}).get("state") == "building":     # let the relief map finish first
+                time.sleep(1)
+            if self._sat_wanted(level):
+                self.sat_started.add(level)
+                self._build_sat(level)
 
     def _set(self, level, st):
         with self.lock:
@@ -331,8 +345,9 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
                display_path: str | None = None, names: dict[str, str] | None = None,
                strings: dict[str, str] | None = None,
                satellite: dict[str, str] | None = None, ui: UIAssets | None = None,
-               objectives: Catalog | None = None, models: VehicleModels | None = None) -> FastAPI:
-    maps = MapService(paks, satellite=satellite)
+               objectives: Catalog | None = None, models: VehicleModels | None = None,
+               downloader: MapDownloader | None = None) -> FastAPI:
+    maps = MapService(paks, satellite=satellite, downloader=downloader)
     display = DisplayState(display_path)
     hub = Hub(provider, maps, rate, record)
     hub.names = names or {}
@@ -508,6 +523,7 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
         return JSONResponse(meta, headers={"Cache-Control": "no-store"})
 
     native_tiles: dict[str, sat_mod.TiffTiles] = {}
+    tile_packs: dict[str, sat_mod.TiledPack] = {}
 
     @app.get("/api/v1/maps/{level}/tiles/{z}/{x}/{y}")
     async def tile(level: str, z: int, x: int, y: int, request: Request, rev: str = ""):
@@ -517,6 +533,21 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
             raise HTTPException(404)
         cc = "private, max-age=604800, immutable" if rev == m["mapRevision"] else "no-cache"
         media = "image/webp" if m["tileFormat"] == "webp" else "image/jpeg"
+        pk = m.get("pack")
+        if pk:                                       # pre-tiled map: every zoom straight out of the .tmap file
+            t = tile_packs.get(pk["path"])
+            if t is None or t.stamp != pk["stamp"]:
+                try:
+                    t = tile_packs[pk["path"]] = sat_mod.TiledPack(pk["path"])
+                except (OSError, sat_mod.SatelliteError):
+                    raise HTTPException(404)
+            if t.stamp != pk["stamp"]:
+                raise HTTPException(404)
+            try:
+                data = await asyncio.to_thread(t.tile, z, x, y)
+            except (IndexError, OSError, sat_mod.SatelliteError):
+                raise HTTPException(404)
+            return Response(data, media_type="image/webp", headers={"Cache-Control": cc})
         nat = m.get("native")
         if nat and z == nat["zoom"]:                 # full zoom: the original tile, straight out of the TIFF
             t = native_tiles.get(nat["path"])
@@ -655,7 +686,12 @@ def run(a):
     txt = strings_text(inst) if inst else ""
     host = "0.0.0.0" if a.lan else a.host
     sat_root = getattr(a, "satellite", None) or os.environ.get("TRAILNAV_SATELLITE") or sat_mod.default_pack_dir()
-    satellite = sat_mod.discover(sat_root)
+    downloaded = os.path.join(data_dir(), "satellite")
+    satellite = {**sat_mod.discover(downloaded), **sat_mod.discover(sat_root)}
+    want_downloads = getattr(a, "map_downloads", None)
+    if want_downloads is None:                       # the packaged app fetches maps; a source checkout only if asked
+        want_downloads = bool(getattr(sys, "frozen", False))
+    downloader = MapDownloader(downloaded) if want_downloads else None
     names = level_names(inst, txt) if inst else {}
     names.update(sat_mod.display_names(sat_root))
     if satellite:
@@ -673,7 +709,7 @@ def run(a):
                      satellite=satellite, ui=UIAssets(inst.paks_dir if inst else None),
                      objectives=Catalog(inst.paks_dir if inst else None, paks, full_strings(txt),
                                         names),
-                     models=models)
+                     models=models, downloader=downloader)
     print(f"TrailNav bridge: provider={provider.source} http://127.0.0.1:{a.port}/")
     if a.lan:
         ip = app.state.lan_ip

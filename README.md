@@ -51,10 +51,9 @@ For example, run `./SnowrunnerMinimapCompanion --auto-update` on Linux or
 starts. The updater installs into TrailNav's data folder and preserves the previous install and its settings.
 Pass `--no-update-check` to skip the check.
 
-For maintainers, push a new version tag such as `v0.1.5` after pushing source changes or replacing
-`satellite-pack.zip` on the `satellite-pack` release. GitHub Actions publishes the update after both platform
-builds pass their smoke checks. The initial pack contains The Lowland and Yellowrock National Forest in Maine.
-The companion generates relief maps for other areas.
+For maintainers, push a new version tag such as `v0.1.5` after pushing source changes. GitHub Actions publishes
+the update after both platform builds pass their smoke checks. Satellite maps are published separately (see
+`satellite/README.md`).
 
 ## Run (development)
 ```bash
@@ -71,15 +70,12 @@ With `--lan`, open the desktop page, press 📱 and scan the QR code with the ph
 single-use, expires after 10 minutes and is exchanged for an HttpOnly session cookie.
 
 ## Satellite maps
-Satellite-style maps come from a **map pack** in `satellite/` that is bundled with the app; where a level has
-no pack image, the app draws its own relief map from your game files. The pack is meant to be swapped: put the
-images in `satellite/` and describe them (license, attribution, file per level) in `satellite/maps.json`. See
-`satellite/README.md` for the format. The pack's credit line is shown on the map. `serve --satellite DIR` (or
-`TRAILNAV_SATELLITE=DIR`) uses another pack folder instead.
-- Placement: each image is a square covering the terrain (or has explicit bounds in `maps.json`) and is checked
-  once against the level's own terrain colour texture: `verified` when it matches, `registered` when it is
-  slightly off (the measured placement is used), `model-unverified` for low-contrast maps that can't be checked.
-- Lower zoom levels are built once into the app cache.
+Satellite maps are pre-tiled files, one per map (`<level id>.tmap`, full-resolution renders), published as assets of
+the `satellite-maps` release. The packaged app downloads a map the first time you open it (it uses your GitHub CLI
+login, because the repository is private) and shows the relief map drawn from your game files until it arrives; after
+that the map opens instantly. Without GitHub CLI, copy `.tmap` files into the app's `satellite/` data folder
+(`~/.local/share/trailnav/satellite`, or `%LOCALAPPDATA%\TrailNav\satellite`) or use `--satellite DIR`. See
+`satellite/README.md` for the formats and how to build and publish them.
 
 ## Look and feel
 The phone UI follows SnowRunner's own menus: condensed uppercase type, grungy translucent panels, yellow brush

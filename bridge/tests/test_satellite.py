@@ -169,3 +169,72 @@ def test_failed_build_is_remembered(tmp_path, monkeypatch):
     with pytest.raises(sat.SatelliteError):
         sat.build("level_x", str(pak), str(p), log=lambda *a: None)
     assert sat.failed_marker("level_x", str(pak), str(p))
+
+
+def test_tiled_map_round_trip(tmp_path, monkeypatch):
+    """packaging/tile_maps.py -> discovery (a .tmap wins over an image) -> manifest without processing -> tiles."""
+    import importlib.util
+    import numpy as np
+    spec = importlib.util.spec_from_file_location("tile_maps", os.path.join(os.path.dirname(__file__), "..", "..",
+                                                                             "packaging", "tile_maps.py"))
+    tm = importlib.util.module_from_spec(spec); spec.loader.exec_module(tm)
+    monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path / "home"))
+    renders = tmp_path / "renders"; renders.mkdir()
+    img = Image.new("RGB", (512, 512), (200, 30, 30)); img.paste((30, 200, 30), (256, 0, 512, 256))
+    img.save(renders / "Test Place (level_tx).jpg", quality=95)
+    Image.new("RGB", (256, 256)).save(renders / "level_tx.png")                   # the named render wins
+    assert tm.find_renders(str(renders))["level_tx"][1] == "Test Place"
+    monkeypatch.setattr(tm, "bounds_for", lambda pak, level: {"xMin": -100.0, "xMax": 100.0, "zMin": -100.0, "zMax": 100.0})
+    out = tmp_path / "pack"; out.mkdir()
+    level, _, size = tm.tile_one("level_tx", str(renders / "Test Place (level_tx).jpg"), "Test Place", "x.pak", str(out))
+    assert level == "level_tx" and size > 0
+    Image.new("RGB", (256, 256)).save(out / "level_tx.png")
+    found = sat.discover(str(out))
+    assert found["level_tx"].endswith("level_tx.tmap")
+    t = sat.open_source(found["level_tx"])
+    assert isinstance(t, sat.TiledPack) and (t.width, t.max_zoom) == (512, 1)
+    assert sat.pack_meta(found["level_tx"])["attribution"]                        # credit travels inside the file
+
+    class NoPak:
+        def read(self, name):
+            raise extract.PakError("missing")
+    monkeypatch.setattr(extract, "Pak", lambda path: NoPak())
+    monkeypatch.setattr(extract, "read_heightmap", lambda p, level: np.zeros((65, 65), "float32"))
+    pak = tmp_path / "level_tx.pak"; pak.write_bytes(b"stat-able")
+    man = sat.build("level_tx", str(pak), found["level_tx"], log=lambda *a: None)
+    assert man["metersPerPx"] == pytest.approx(200 / 512) and man["maxZoom"] == 1 and man["pack"]["path"]
+    app = create_app(MockProvider(level="mock_level"), {}, 8765, lan=False)
+    d, _ = sat.find_built("level_tx", str(pak), found["level_tx"])
+    app.state.maps.status["level_us_01_01"] = {"state": "ready", "dir": d, "manifest": {**man, "levelId": "level_us_01_01"}}
+    h = {"host": "127.0.0.1:8765"}
+    with TestClient(app) as c:
+        c.post("/api/v1/pair", json={"code": app.state.pairing.issue()}, headers={"origin": "http://127.0.0.1:8765", **h})
+        r = c.get(f"/api/v1/maps/level_us_01_01/tiles/1/1/0?rev={man['mapRevision']}", headers=h)
+        assert r.status_code == 200 and "immutable" in r.headers["cache-control"]
+        px = Image.open(io.BytesIO(r.content)).convert("RGB").getpixel((100, 100))
+        assert px[1] > 150 and px[0] < 90                                            # the green top-right tile
+        assert c.get("/api/v1/maps/level_us_01_01/tiles/0/0/0", headers=h).status_code == 200
+        assert c.get("/api/v1/maps/level_us_01_01/tiles/1/2/0", headers=h).status_code == 404
+
+
+def test_missing_maps_are_downloaded_once(tmp_path, monkeypatch):
+    import subprocess
+    from trailnav.maps import download as dl
+    got = []
+
+    def fake_run(cmd, **kw):
+        got.append(cmd)
+        name = cmd[cmd.index("--pattern") + 1]
+        with open(os.path.join(cmd[cmd.index("--dir") + 1], name), "wb") as f:
+            with __import__("zipfile").ZipFile(f, "w") as z:
+                z.writestr("meta.json", json.dumps({"format": 1, "levelId": "level_tx", "widthPx": 256, "tilePx": 256,
+                                                    "maxZoom": 0}))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(dl.shutil, "which", lambda x: "/usr/bin/gh")
+    monkeypatch.setattr(dl.subprocess, "run", fake_run)
+    d = dl.MapDownloader(str(tmp_path / "sat"), log=lambda *a: None)
+    assert d.wanted("level_tx") and not d.wanted("level_tx") and not d.wanted("../evil")
+    assert d.fetch("level_tx").endswith("level_tx.tmap")
+    assert got[0][:4] == ["/usr/bin/gh", "release", "download", "satellite-maps"]
+    assert d.fetch("level_other") is None                                # the file inside names another level
+    assert not os.path.exists(tmp_path / "sat" / "level_other.tmap")

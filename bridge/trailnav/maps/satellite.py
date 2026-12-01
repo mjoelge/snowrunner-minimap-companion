@@ -23,6 +23,7 @@ import re
 import shutil
 import tempfile
 import time
+import zipfile
 
 import numpy as np
 from PIL import Image
@@ -31,6 +32,8 @@ from . import extract
 
 SAT_VERSION = 1
 TILE_PX = 256
+TMAP_EXT = ".tmap"          # pre-tiled map built by packaging/tile_maps.py (opens without processing)
+FRAME_MARGIN = 1.08         # our renders frame the terrain's longer side plus 8 %, centred
 Image.MAX_IMAGE_PIXELS = None
 
 
@@ -76,6 +79,10 @@ def discover(root: str) -> dict[str, str]:
         stem, ext = os.path.splitext(name)
         if ext.lower() in IMAGE_EXTS and LEVEL_RE.match(stem) and stem not in out:
             out[stem] = os.path.join(root, name)
+    for name in sorted(os.listdir(root)):                 # pre-tiled maps win over images
+        stem, ext = os.path.splitext(name)
+        if ext.lower() == TMAP_EXT and LEVEL_RE.match(stem):
+            out[stem] = os.path.join(root, name)
     return out
 
 
@@ -102,6 +109,13 @@ def pack_meta(path: str) -> dict:
                   if isinstance(e, dict) and os.path.abspath(os.path.join(root, str(e.get("file", "")))) == os.path.abspath(path)), {})
     out = {k: str(entry.get(k) or d.get(k) or "")[:300] for k in ("name", "license", "attribution", "url")}
     b = entry.get("bounds")
+    if path.lower().endswith(TMAP_EXT):                   # a tiled map carries its own placement and credit
+        try:
+            m = TiledPack(path).meta
+        except (OSError, SatelliteError):
+            m = {}
+        b = m.get("bounds")
+        out.update({k: str(m.get(k) or out[k])[:300] for k in out})
     if isinstance(b, dict) and all(isinstance(b.get(k), (int, float)) for k in ("xMin", "xMax", "zMin", "zMax")):
         out["bounds"] = {k: float(b[k]) for k in ("xMin", "xMax", "zMin", "zMax")}
     return out
@@ -183,8 +197,43 @@ class PlainImage:
             return np.asarray(im.convert("RGB").resize((self.nx * cell, self.ny * cell), Image.BOX))
 
 
+class TiledPack:
+    """A .tmap file: an uncompressed zip with meta.json and tiles/<zoom>/<x>_<y>.webp, served straight from it."""
+
+    def __init__(self, path: str):
+        self.path = path
+        try:
+            self.z = zipfile.ZipFile(path)
+            info = self.z.getinfo("meta.json")
+            if info.file_size > 1 << 16:
+                raise SatelliteError("meta_too_large")
+            meta = json.loads(self.z.read(info))
+            self.width = self.height = int(meta["widthPx"])
+            self.max_zoom = int(meta["maxZoom"])
+            self.meta = meta
+        except (zipfile.BadZipFile, KeyError, ValueError, TypeError) as e:
+            raise SatelliteError(f"bad_tmap:{type(e).__name__}")
+        if meta.get("format") != 1 or meta.get("tilePx") != TILE_PX or not 0 <= self.max_zoom <= 10 \
+                or self.width != TILE_PX << self.max_zoom:
+            raise SatelliteError("unsupported_tmap")
+        self.nx = self.ny = 1 << self.max_zoom
+        st = os.stat(path)
+        self.stamp = f"{st.st_size}|{int(st.st_mtime)}"
+
+    def tile(self, zoom: int, tx: int, ty: int) -> bytes:
+        try:
+            info = self.z.getinfo(f"tiles/{zoom}/{tx}_{ty}.webp")
+        except KeyError:
+            raise IndexError("tile")
+        if info.file_size > 4 << 20:
+            raise SatelliteError("tile_too_large")
+        return self.z.read(info)
+
+
 def open_source(path: str):
-    """A tiled WebP TIFF (served natively) or any other image."""
+    """A pre-tiled .tmap, a tiled WebP TIFF (served natively) or any other image."""
+    if path.lower().endswith(TMAP_EXT):
+        return TiledPack(path)
     if path.lower().endswith((".tif", ".tiff")):
         try:
             return TiffTiles(path)
@@ -374,8 +423,56 @@ def build(level: str, pak_path: str, tif: str, progress=None, log=print) -> dict
         raise
 
 
+def _build_tiled(level: str, pak_path: str, tiles: "TiledPack", log) -> dict:
+    """A manifest and the markers for a pre-tiled map; the tiles stay in the .tmap file."""
+    from . import render
+    from .pois import parse_markers
+    b = pack_meta(tiles.path).get("bounds")
+    if tiles.meta.get("levelId") != level or not b:
+        raise SatelliteError("tmap_for_another_level" if b else "tmap_without_bounds")
+    rev = revision(pak_path, tiles)
+    out = sat_dir(level, rev)
+    base = extract.level_dir(level)
+    os.makedirs(base, exist_ok=True)
+    pak = extract.Pak(pak_path)
+    hm = extract.read_heightmap(pak, level)
+    try:
+        markers = parse_markers(pak.read("[scene]/data_for_ssl.bin"))
+    except extract.PakError:
+        markers = []
+    meta = pack_meta(tiles.path)
+    mpp = (b["xMax"] - b["xMin"]) / tiles.width
+    manifest = {
+        "schemaVersion": extract.SCHEMA, "levelId": level, "mapRevision": rev,
+        "widthPx": tiles.width, "heightPx": tiles.height, "tileSizePx": TILE_PX, "tileFormat": "webp",
+        "minZoom": 0, "maxZoom": tiles.max_zoom, "metersPerPx": mpp,
+        "heightScaleEstimate": round(render.estimate_height_scale(hm), 7),
+        "rawBounds": dict(b), "imageYAxis": "-z", "terrainTexels": [hm.shape[1], hm.shape[0]],
+        "assetSource": "satellite-tiles", "attribution": " · ".join(x for x in (meta.get("attribution"), meta.get("license")) if x),
+        "calibrationStatus": "pack-georeferenced", "verification": {"status": "pack", "reason": "tmap bounds"},
+        "pack": {"path": os.path.abspath(tiles.path), "stamp": tiles.stamp},
+    }
+    tmp = tempfile.mkdtemp(prefix=f".sat-{rev}-", dir=base)
+    try:
+        Image.open(io.BytesIO(tiles.tile(0, 0, 0))).convert("RGB").resize((512, 512)).save(os.path.join(tmp, "preview.jpg"))
+        with open(os.path.join(tmp, "pois.json"), "w") as f:
+            json.dump(markers, f)
+        with open(os.path.join(tmp, "manifest.json"), "w") as f:
+            json.dump(manifest, f, indent=1)
+        if os.path.exists(out):
+            shutil.rmtree(out)
+        os.replace(tmp, out)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    log(f"satellite map ready for {level} (tiled)")
+    return manifest
+
+
 def _build(level: str, pak_path: str, tif: str, progress, log) -> dict:
     tiles = open_source(tif)
+    if isinstance(tiles, TiledPack):
+        return _build_tiled(level, pak_path, tiles, log)
     native = isinstance(tiles, TiffTiles)
     meta = pack_meta(tif)
     rev = revision(pak_path, tiles)

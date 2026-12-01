@@ -1,12 +1,31 @@
-# Satellite map pack
+# Satellite maps
 
-Maps in this folder are bundled with the app and used instead of the generated relief maps. To swap the maps,
-replace the images and update `maps.json`. Nothing else in the app needs to change.
+The app uses satellite-style maps from `.tmap` files, one per level: `level_ru_05_01.tmap` and so on.
 
-Only use images you are allowed to redistribute, and fill in their license and attribution: the credit line is
-shown on the map whenever one of these maps is on screen.
+## Building them from renders
+Renders are square images named `<anything> (<level id>).jpg` (or `<level id>.jpg`), at least full resolution you
+want shown; they are never downscaled. Build them with:
 
-## Layout
+```
+python packaging/tile_maps.py RENDER_DIR OUT_DIR --jobs 5
+```
+
+Each render must frame the level's terrain (its longer side) plus an 8 % margin, centred. The license and
+attribution in `satellite/maps.json` are stored inside each file and shown on the map.
+
+## Publishing
+Upload the files as assets of a release tagged `satellite-maps` (each asset is well under GitHub's 2 GB limit):
+
+```
+gh release create satellite-maps --prerelease --title "Satellite maps" --notes "Pre-tiled maps" OUT_DIR/*.tmap
+```
+
+(or `gh release upload satellite-maps --clobber OUT_DIR/level_x.tmap` to replace one). The packaged app downloads each
+map when it is first opened. Only publish images you are allowed to redistribute.
+
+## Other sources
+`--satellite DIR` also accepts plain images: this folder format:
+## Layout of a plain image folder
 ```
 satellite/
   maps.json            name, license, attribution, map title, region and image file (see maps.example.json)
@@ -28,5 +47,4 @@ satellite/
   `"bounds": {"xMin": -1024, "xMax": 1024, "zMin": -1024, "zMax": 1024}`.
 - Fog of war is applied on top, as with the relief maps.
 
-Large images are kept out of git (see `.gitignore`). Builds take the pack from this folder. CI can download it
-from a release asset named `satellite-pack.zip` under the tag `satellite-pack`.
+Images and map files are kept out of git (see `.gitignore`).

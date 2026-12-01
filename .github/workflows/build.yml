@@ -36,21 +36,6 @@ jobs:
       - name: Tests
         working-directory: bridge
         run: python -m pytest -q
-      - name: Satellite map pack (optional release asset "satellite-pack.zip" under tag "satellite-pack")
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          New-Item -ItemType Directory -Force build | Out-Null
-          gh release download satellite-pack -R "${{ github.repository }}" -p satellite-pack.zip -D build 2>$null
-          if (Test-Path build/satellite-pack.zip) {
-            Expand-Archive -Force build/satellite-pack.zip satellite
-            python -c "import json,pathlib; root=pathlib.Path('satellite'); m=json.loads((root/'maps.json').read_text()); missing=[r['file'] for r in m['maps'].values() if not (root/r['file']).is_file()]; assert not missing, missing"
-            if ($LASTEXITCODE -ne 0) { throw "Invalid satellite map pack" }
-            Write-Host "satellite pack:" (Get-ChildItem satellite).Count "files"
-          } elseif (Test-Path satellite/maps.json) {
-            throw "satellite/maps.json is present but satellite-pack.zip could not be downloaded"
-          }
-          $global:LASTEXITCODE = 0
       - name: Build
         run: |
           New-Item -ItemType Directory -Force build/client | Out-Null
