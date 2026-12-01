@@ -122,3 +122,25 @@ def rigid_transform(b: bytes, near, radius: float = 40.0) -> tuple | None:
     if math.dist(pos, near) > radius:
         return None
     return pos, rows[0]
+
+
+# ---------------------------------------------------------------------------------------------- reported body
+WHEEL_RTTI = ".?AVTRUCK_WHEEL_MODEL@combine@@"
+
+
+def pick_reported_body(bones: dict, observed: list, tol: float = 0.2) -> tuple[str | None, int]:
+    """Which of a vehicle's physics bodies the game reports as the vehicle's transform.
+
+    `bones`: {bone: (forward, up, left)} in the root body's frame. `observed`: positions of the vehicle's other
+    bodies (seen through its wheels and addons) relative to the reported one, in its frame. Each hypothesis "the
+    reported body is bone A" predicts those as bone B - bone A; the bone explaining the most observations wins.
+    (None, 0) when nothing is explained, so callers fall back to the root body."""
+    obs = [o for o in observed if math.hypot(o[0], o[2]) > 0.3]
+    best, score = None, 0
+    for a, pa in bones.items():
+        pred = [(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]) for b, pb in bones.items() if b != a]
+        n = sum(1 for o in obs if any(abs(o[0] - p[0]) <= tol and abs(o[2] - p[2]) <= tol and abs(o[1] - p[1]) <= 2 * tol
+                                      for p in pred))
+        if n > score or (n == score and n and best is not None and math.hypot(*pa) < math.hypot(*bones[best])):
+            best, score = a, n
+    return best, score

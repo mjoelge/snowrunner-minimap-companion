@@ -39,6 +39,7 @@ class TelemetryState:
     gameBuild: str | None = None
     reasons: list[str] = field(default_factory=list)
     truckModel: str | None = None        # the game's class name of the driven truck (e.g. chevrolet_ck1500)
+    truckOrigin: list[float] | None = None   # [forward, left] m from the pose to the drawing's origin (see game.py)
     # other vehicles on the level (public frame): [{id, eastM, northM, headingDeg, kind: player|parked, model?}]
     vehicles: list[dict] | None = None
     # cargo loaded on vehicles: [{id, model, eastM, northM, headingDeg, on: vehicle id | "self"}]

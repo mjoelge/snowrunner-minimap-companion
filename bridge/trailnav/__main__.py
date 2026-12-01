@@ -17,7 +17,8 @@ def cmd_diagnose(a):
     gp = GameProvider(levels, rate_hz=a.rate, log=lambda m: print("#", m, file=sys.stderr))
     if inst:
         from .vehicle_models import VehicleModels
-        gp.reader.class_meshes = VehicleModels(inst.paks_dir).mesh_classes
+        vmods = VehicleModels(inst.paks_dir)
+        gp.reader.class_meshes, gp.reader.class_bodies = vmods.mesh_classes, vmods.body_bones
     gp.start()
     t_end = time.monotonic() + a.seconds
     try:

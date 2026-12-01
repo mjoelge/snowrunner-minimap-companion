@@ -188,3 +188,16 @@ def test_body_frame_from_mesh_nodes():
     assert np.allclose(vm.frame_matrix(blob, "BoneCabin_cdt")[3, :3], [2.6, 1.2, 0], atol=1e-5)   # composed
     assert np.allclose(vm.frame_matrix(blob, None)[3, :3], [-2.9, 1.2, 0], atol=1e-5)              # root bone
     assert vm.frame_matrix(blob, "BoneMissing") is None
+
+
+def test_pick_reported_body():
+    """The game reports some vehicles at a body other than the root (the M917 at its cab): found from where
+    the vehicle's other bodies sit. Bones and observations are the live values from Black River."""
+    m917 = {"BoneChassis_cdt": (0.0, 0.0, 0.0), "BoneCabin_cdt": (4.765, 0.238, 0.0), "BoneHitch_cdt": (-2.155, -0.038, 0.0)}
+    seen = [(-4.77, -0.24, 0.01), (-4.76, -0.24, 0.0), (0.0, 0.0, 0.0), (-4.94, -0.07, 0.0)]
+    assert vid.pick_reported_body(m917, seen) == ("BoneCabin_cdt", 3)
+    ramps = {"root": (0.0, 0.0, 0.0), "BoneCargo_2_cdt": (2.559, 0, 0), "BoneCargo_3_cdt": (5.118, 0, 0),
+             "BoneCargo_4_cdt": (7.677, 0, 0)}
+    assert vid.pick_reported_body(ramps, [(7.59, 0.0, 0.02), (5.04, 0, 0), (2.48, 0, 0), (-0.08, 0, 0)]) == ("root", 3)
+    assert vid.pick_reported_body(m917, []) == (None, 0)                     # no evidence: callers use the root
+    assert vid.pick_reported_body(m917, [(9.0, 0, 0)]) == (None, 0)

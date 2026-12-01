@@ -180,30 +180,34 @@ def class_index(initial: zipfile.ZipFile) -> dict[str, dict]:
         lm = _LANDMARK.search(body)
         pm = _PHYSICS.search(body)
         physics = pm.group(1).decode(errors="replace").lower().replace("/", "_").replace("\\", "_") if pm else None
-        frame = None
+        frame, bodies = None, []
         if pm:                                     # the root body hangs from this bone of the 3D mesh
             bd = _BODY.search(body, pm.end())
             fr = _FRAME.search(bd.group()) if bd else None
             frame = fr.group(1).decode() if fr else None
+            end = body.find(b"</PhysicsModel>", pm.end())
+            block = body[pm.end():end if end > 0 else pm.end() + 20000]
+            bodies = sorted({f.group(1).decode() for b in _BODY.finditer(block) for f in [_FRAME.search(b.group())] if f})
         if folder == "trucks/cargo":
             ct, cl = _CARGO_TYPE.search(body), _CARGO_LEN.search(body)
             cargo[cls] = ((ct.group(1).decode(), cl.group(1).decode() if cl else "1") if ct else None,
-                          lm.group(1).decode().lower() if lm else None, physics, frame)
+                          lm.group(1).decode().lower() if lm else None, physics, frame, bodies)
             continue
         if not lm:
             continue
         kind = {"trucks": "truck", "trucks/trailers": "trailer", "models": "model"}[folder]
-        out.setdefault(cls, {"mesh": lm.group(1).decode().lower(), "kind": kind, "physics": physics, "frame": frame})
+        out.setdefault(cls, {"mesh": lm.group(1).decode().lower(), "kind": kind, "physics": physics, "frame": frame,
+                             "bodies": bodies})
         if folder == "models":
             lt, sl = _LOAD_TYPE.search(body), _SLOTS.search(body)
             if lt:
                 models_by_load.setdefault((lt.group(1).decode(), sl.group(1).decode() if sl else "1"),
                                           lm.group(1).decode().lower())
-    for cls, (load, own, physics, frame) in cargo.items():
+    for cls, (load, own, physics, frame, bodies) in cargo.items():
         mesh = own or (out.get("cargo_unit_" + cls[len("cargo_"):], {}).get("mesh") if cls.startswith("cargo_") else None) \
             or (models_by_load.get(load) if load else None)
         if mesh:
-            out[cls] = {"mesh": mesh, "kind": "cargo", "physics": physics, "frame": frame}
+            out[cls] = {"mesh": mesh, "kind": "cargo", "physics": physics, "frame": frame, "bodies": bodies}
     return out
 
 
@@ -319,16 +323,45 @@ class VehicleModels:
             return res
 
 
-    def _body_frame(self, sh: zipfile.ZipFile, entry: dict) -> np.ndarray | None:
+    def _mesh_head(self, sh: zipfile.ZipFile, entry: dict) -> bytes | None:
         name = self.all_meshes.get(entry.get("physics") or "")
         if not name:
             return None
         try:
             with sh.open(name) as f:
-                head = f.read(NODE_SCAN)
+                return f.read(NODE_SCAN)
         except (OSError, KeyError, zipfile.BadZipFile):
             return None
-        return frame_matrix(head, entry.get("frame"))
+
+    def _body_frame(self, sh: zipfile.ZipFile, entry: dict) -> np.ndarray | None:
+        head = self._mesh_head(sh, entry)
+        return frame_matrix(head, entry.get("frame")) if head else None
+
+    def body_bones(self, cls: str) -> dict[str, tuple[float, float, float]]:
+        """Where each physics body of a vehicle sits, in metres in the ROOT body's frame (which the drawings use):
+        {bone name: (forward, up, left)}. The game may report any of these bodies as the vehicle's position."""
+        cls = (cls or "").lower()
+        with self.lock:
+            self._load()
+            key = ("bodies", cls)
+            if key in self.cache:
+                return self.cache[key]
+            entry, out = self.index.get(cls), {}
+            if entry and entry.get("bodies"):
+                try:
+                    with zipfile.ZipFile(os.path.join(self.paks_dir, "shared.pak")) as sh:
+                        head = self._mesh_head(sh, entry)
+                    root = frame_matrix(head, entry.get("frame")) if head else None
+                    if root is not None:
+                        out[entry.get("frame") or "root"] = (0.0, 0.0, 0.0)     # the root body is a candidate too
+                    for b in entry["bodies"]:
+                        m = frame_matrix(head, b) if root is not None else None
+                        if m is not None:
+                            out[b] = tuple(round(float(v), 3) for v in (m[3, :3] - root[3, :3]) @ root[:3, :3].T)
+                except (OSError, zipfile.BadZipFile, ValueError):
+                    out = {}
+            self.cache[key] = out
+            return out
 
 
 def load_palette(paks_dir: str) -> np.ndarray | None:

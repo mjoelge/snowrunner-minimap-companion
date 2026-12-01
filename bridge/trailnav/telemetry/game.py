@@ -207,6 +207,12 @@ class GameReader:
         self.mesh_str_off: int | None = None      # XMESH -> std::string mesh name
         self.addon_off: int | None = None         # vehicle -> vector of addons
         self.addon_vts: set[int] = set()
+        # which physics body the game reports per vehicle class (see vehicle_ident.pick_reported_body)
+        self.class_bodies = None                  # callable cls -> {bone: (forward, up, left)}, set by the server
+        self.wheel_off: int | None = None         # vehicle -> vector of wheels
+        self.wheel_vts: set[int] = set()
+        self._class_body: dict[str, str] = {}
+        self._body_tries: dict[int, tuple[float, int]] = {}
         self.xmesh_vts: set[int] = set()
         self.last_ident_scan = 0.0
         self._names: dict = {}
@@ -229,8 +235,10 @@ class GameReader:
         self.route_slot = self.route_cls = None       # re-established (and re-validated) on attach
         self._rb_cache.clear()
         self.session_id = None
-        self.model_off = self.xmesh_off = self.mesh_str_off = self.addon_off = None
-        self.addon_vts, self.xmesh_vts = set(), set()
+        self.model_off = self.xmesh_off = self.mesh_str_off = self.addon_off = self.wheel_off = None
+        self.addon_vts, self.xmesh_vts, self.wheel_vts = set(), set(), set()
+        self._class_body.clear()
+        self._body_tries.clear()
         self._names.clear()
 
     def attach(self) -> tuple[str, list[str]]:
@@ -264,6 +272,7 @@ class GameReader:
         self.names.start()
         self.addon_vts = {v for v, _ in pe.vtables_for(img, vid.ADDON_RTTI)}
         self.xmesh_vts = {v for v, _ in pe.vtables_for(img, vid.XMESH_RTTI)}
+        self.wheel_vts = {v for v, _ in pe.vtables_for(img, vid.WHEEL_RTTI)}
         self.log(f"attached pid={proc.pid} base=0x{base:x} size=0x{size:x} vt=0x{vts[0]:x}")
         reasons = ["attached"]
         c = _load_compat().get(self.build or "")
@@ -453,6 +462,7 @@ class GameReader:
             driven = bool(d) and self.proc.u64(d + DRIVER_TRUCK_OFF) == t
             out.append({"key": t, "pos": pos, "fwd": fwd, "driven": driven, "local": t == local,
                         "model": self.vehicle_model(t), "cargo": self.cargo_on(t, pos)})
+            out[-1]["origin"] = self.body_origin(t, out[-1]["model"])
         return out
 
     def _route_at(self, slot: int, need_points: bool = False) -> list[tuple[float, float, float]] | None:
@@ -531,6 +541,11 @@ class GameReader:
             offs = [o for o in (vid.find_addon_vector(self.proc, t, is_addon) for t in objs[:16]) if o is not None]
             self.addon_off, n = vid._most_common(offs, min(len(objs), 16))
             reasons.append(f"addons:{self.addon_off and hex(self.addon_off)}({n})")
+        if self.wheel_off is None and self.wheel_vts:
+            is_wheel = lambda x: vid.ptr_ok(x) and self.proc.u64(x) in self.wheel_vts
+            offs = [o for o in (vid.find_addon_vector(self.proc, t, is_wheel) for t in objs[:16]) if o is not None]
+            self.wheel_off, n = vid._most_common(offs, min(len(objs), 16))
+            reasons.append(f"wheels:{self.wheel_off and hex(self.wheel_off)}({n})")
         return reasons
 
     def model_class(self, model: int) -> tuple[str, str] | None:
@@ -573,6 +588,60 @@ class GameReader:
             if pose:
                 out.append({"key": a, "model": res[0], "pos": pose[0], "fwd": pose[1]})
         return out
+
+    def _other_bodies(self, t: int) -> list[tuple[float, float, float]]:
+        """Positions of the vehicle's other physics bodies (reached through its wheels and addons), relative to the
+        reported body, in its frame (forward, up, left)."""
+        rb = self._rigid_body(t)
+        b = self.proc.read(rb + RB_TRANSFORM_OFF, 64) if rb else None
+        if not b:
+            return []
+        f = struct.unpack("<16f", b)
+        rows, P = (f[0:3], f[4:7], f[8:11]), f[12:15]
+        out, seen = [], {rb}
+        objs = []
+        for off in (self.wheel_off, self.addon_off):
+            if off is not None:
+                objs += (vid.read_vector(self.proc, t + off) or [])[:64]
+        for o in objs:
+            q = np.frombuffer(self.proc.read_partial(o, 0x800)[: 0x800 // 8 * 8], "<u8").tolist()
+            for v in q:
+                if v in seen or not vid.ptr_ok(v) or pe.class_name(self.proc, v) != RIGID_BODY_RTTI:
+                    continue
+                seen.add(v)
+                g = self.proc.read(v + RB_TRANSFORM_OFF, 64)
+                if g:
+                    p = struct.unpack("<16f", g)[12:15]
+                    d = [p[i] - P[i] for i in range(3)]
+                    out.append(tuple(sum(d[i] * r[i] for i in range(3)) for r in rows))
+                break                                   # an object's first body is the one it hangs from
+        return out
+
+    def body_origin(self, t: int, cls: str | None) -> tuple[float, float]:
+        """(forward, left) metres from the reported transform to the root body, where the drawings' origin is.
+        Learned once per class from where its wheels and addons sit; (0, 0) = the root body itself."""
+        bones = {}
+        if cls and self.class_bodies:
+            try:
+                bones = self.class_bodies(cls)
+            except Exception:  # the catalog is optional
+                bones = {}
+        if not bones:
+            return 0.0, 0.0
+        name = self._class_body.get(cls)
+        if name is None:
+            now = time.monotonic()
+            last, tries = self._body_tries.get(t, (0.0, 0))
+            if tries < 3 and now - last > 5:
+                self._body_tries[t] = (now, tries + 1)
+                found, score = vid.pick_reported_body(bones, self._other_bodies(t))
+                if found and score:
+                    name = self._class_body[cls] = found
+                    self.log(f"vehicle {cls}: reported body is {found} ({score} matches)")
+        if not name:
+            return 0.0, 0.0
+        p = bones[name]
+        return -p[0], -p[2]
 
     def _addon_pose(self, a: int, t: int, near):
         """World (pos, fwd) of an addon from its own rigid body (not the chassis). Offset cached per addon."""
@@ -640,6 +709,7 @@ class GameReader:
             objs = [truck] + [v["key"] for v in out["vehicles"] or () if v["key"] != truck]
             self.log("vehicle identity: " + " ".join(self.learn_identity(objs)))
         out["model"] = self.vehicle_model(truck)
+        out["origin"] = self.body_origin(truck, out["model"])
         local = next((v for v in out["vehicles"] or () if v["local"]), None)
         out["cargo"] = local["cargo"] if local else self.cargo_on(truck, pos)
         out["route"] = self.route()
@@ -777,6 +847,8 @@ class GameProvider(TelemetryProvider):
                         "kind": "player" if v["driven"] else "parked"}
                 if v.get("model"):
                     item["model"] = v["model"]
+                if any(v.get("origin") or ()):
+                    item["origin"] = [round(x, 3) for x in v["origin"]]
                 vehicles.append(item)
         else:
             reasons.append("vehicles_unavailable")
@@ -800,6 +872,7 @@ class GameProvider(TelemetryProvider):
         st = TelemetryState("live", "driving", levelId=level,
                             pose=Pose(east, north, up, heading, speed),
                             truckKey=f"{truck:x}", truckModel=raw.get("model"), cargo=cargo,
+                            truckOrigin=[round(x, 3) for x in raw["origin"]] if any(raw.get("origin") or ()) else None,
                             reasons=reasons, vehicles=vehicles,
                             sessionPlayers=remote or None, gameRoute=game_route)
         self._publish(st)

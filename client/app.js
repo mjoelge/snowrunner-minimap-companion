@@ -559,6 +559,7 @@ function vmodel(name) {
   return e.state === "ok" ? e : null;
 }
 const modelLen = (e) => (e ? e.m.bounds[1] - e.m.bounds[0] : 0);
+const validOrigin = (o) => (Array.isArray(o) && o.length === 2 && o.every((v) => Number.isFinite(v) && Math.abs(v) < 30) ? o : [0, 0]);
 function trackFleet(d, now, key) {
   const seen = new Set();
   const push = (k, e, n, h) => {
@@ -597,8 +598,9 @@ function modelSprite(e, ppm, style) {
   e.sprites.set(key, sp);
   return sp;
 }
-// Draw model e centred on its origin at screen (X, Y), heading hdg, enlarged k times.
-function drawModel(e, X, Y, hdg, m, vp, k, style, alpha) {
+// Draw model e at screen (X, Y), heading hdg, enlarged k times. o = [forward, left] metres from the reported
+// position to the drawing's origin (the game reports some trucks at their cab body, not the chassis).
+function drawModel(e, X, Y, hdg, m, vp, k, style, alpha, o) {
   const cssPerM = (vp.s / m.metersPerPx) * k;
   const ppm = Math.min(64, Math.max(2, 2 ** Math.ceil(Math.log2(cssPerM * S.dpr))));
   const sp = modelSprite(e, ppm, style);
@@ -607,7 +609,8 @@ function drawModel(e, X, Y, hdg, m, vp, k, style, alpha) {
   ctx.globalAlpha = alpha;
   ctx.setTransform(f[0] * sc, f[1] * sc, r[0] * sc, r[1] * sc, X * D, Y * D);
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(sp.c, -sp.ox, -sp.oy);
+  const [of, ol] = validOrigin(o);
+  ctx.drawImage(sp.c, -sp.ox + of * ppm, -sp.oy - ol * ppm);   // sprite: +X forward, -Y left
   ctx.restore();
 }
 // Everything to draw this frame. Trailers next to a truck and cargo on a vehicle join that vehicle's group, and a
@@ -620,14 +623,14 @@ function buildFleet(d, m, vp, pose, fresh) {
   const at = (e, n) => pxToScreen(vp, ...toPx(m, e, n));
   if (pose) {
     const e = vmodel(d.truckModel), [X, Y] = at(pose.e, pose.n);
-    const it = { id: "self", X, Y, h: pose.h, e, kind: "truck", style: "self", alpha: fresh ? 1 : 0.55 };
+    const it = { id: "self", X, Y, h: pose.h, e, kind: "truck", style: "self", alpha: fresh ? 1 : 0.55, o: validOrigin(d.truckOrigin) };
     items.push(it); byId.set("self", it);
   }
   if (live && Array.isArray(d.vehicles)) {
     for (const v of d.vehicles) {
       const p = interpPose(S.fleetSamples.get("v:" + v.id)) || { e: v.eastM, n: v.northM, h: v.headingDeg };
       const e = vmodel(v.model), [X, Y] = at(p.e, p.n);
-      const it = { id: v.id, X, Y, h: p.h, e, kind: e ? e.m.kind : (v.kind === "player" ? "truck" : null),
+      const it = { id: v.id, X, Y, h: p.h, e, o: validOrigin(v.origin), kind: e ? e.m.kind : (v.kind === "player" ? "truck" : null),
                    style: v.kind === "player" ? "player" : "parked", name: v.name, alpha: 1 };
       items.push(it); byId.set(v.id, it);
     }
@@ -639,12 +642,12 @@ function buildFleet(d, m, vp, pose, fresh) {
     if (t.kind !== "trailer" || !t.e) continue;
     const b = interpPose(S.fleetSamples.get("v:" + t.id));
     if (!b) continue;
-    const front = along(b, t.e, t.e.m.bounds[1]);
+    const front = along(b, t.e, t.e.m.bounds[1] + t.o[0]);
     let best = null, bd = Infinity;
     for (const tr of trucks) {
       const a = tr.id === "self" ? pose : interpPose(S.fleetSamples.get("v:" + tr.id));
       if (!a || Math.abs(angDiff(a.h, b.h)) > 120) continue;
-      const [x0, x1] = tr.e.m.bounds, rear = along(a, tr.e, x0), mid = along(a, tr.e, (x0 + x1) / 2);
+      const [x0, x1] = tr.e.m.bounds, rear = along(a, tr.e, x0 + tr.o[0]), mid = along(a, tr.e, (x0 + x1) / 2 + tr.o[0]);
       const dist = segDist(front, rear, mid);
       if (dist <= HITCH_M && dist < bd) { best = tr; bd = dist; }
     }
@@ -674,17 +677,17 @@ function drawFleet(fleet, group) {
   const { items, m, vp, cssPerM } = fleet;
   for (const it of items) {
     if (it.group !== group || !it.visible) continue;
-    const r = it.e ? Math.max(...it.e.m.bounds.map(Math.abs)) * cssPerM * it.k + 20 : 30;
+    const r = it.e ? (Math.max(...it.e.m.bounds.map(Math.abs)) + Math.hypot(...(it.o || [0, 0]))) * cssPerM * it.k + 20 : 30;
     if (it.X < -r || it.Y < -r || it.X > S.w + r || it.Y > S.h + r) continue;
     const ang = screenAngle(vp, dirPx(m, it.h));
     if (it.e && it.id === "self") {          // soft halo so the player's own truck is easy to find
       const [x0, x1, y0, y1] = it.e.m.bounds, s = cssPerM * it.k, f = screenDir(vp, m, it.h), rt = screenDir(vp, m, it.h + 90);
-      const cf = (x0 + x1) / 2 * s, cr = -(y0 + y1) / 2 * s;       // model centre: drawings are in the body's frame
+      const cf = ((x0 + x1) / 2 + it.o[0]) * s, cr = -((y0 + y1) / 2 + it.o[1]) * s;   // model centre on screen
       ctx.beginPath(); ctx.arc(it.X + f[0] * cf + rt[0] * cr, it.Y + f[1] * cf + rt[1] * cr, Math.max(18, (modelLen(it.e) / 2) * s + 8), 0, Math.PI * 2);
       ctx.fillStyle = "rgba(47,155,255,0.2)"; ctx.fill();
     }
     if (it.e && !(it.style === "parked" && modelLen(it.e) * cssPerM * it.k < PARKED_MIN_PX)) {
-      drawModel(it.e, it.X, it.Y, it.h, m, vp, it.k, it.style, it.alpha);
+      drawModel(it.e, it.X, it.Y, it.h, m, vp, it.k, it.style, it.alpha, it.o);
     } else if (it.kind !== "cargo") {
       if (it.style === "self") drawTruck(it.X, it.Y, ang, it.alpha === 1);
       else if (it.style === "player") drawPlayer(it.X, it.Y, ang, null);

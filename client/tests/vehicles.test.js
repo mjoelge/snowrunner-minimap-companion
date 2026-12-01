@@ -47,4 +47,11 @@ require("./env")(`
   const f5 = buildFleet(d, m, vp, pose, false);
   h.out.push(["stale: only the player's own truck, faded", f5.items.length === 1 && f5.items[0].alpha < 1]);
   h.out.push(["model names are validated before fetching", vmodel("../x") === null && vmodel("") === null]);
+  // the game may report a truck at its cab body: the drawing (and its hitch) move by truckOrigin
+  const dO = { ...d, truckOrigin: [-4, 0], vehicles: [{ id: "t2", eastM: 0, northM: -13.5, headingDeg: 0, kind: "parked", model: "trailer_b" }], cargo: [] };
+  trackFleet(dO, performance.now(), "k");
+  const fO = buildFleet(dO, m, { ...vp, s: 20 }, pose, true);
+  h.out.push(["origin offset carried to the item", fO.items.find((i) => i.id === "self").o[0] === -4]);
+  h.out.push(["hitch found from the shifted truck rear", !!fO.items.find((i) => i.id === "t2").anchor]);
+  h.out.push(["absurd origins are ignored", validOrigin([1e9, 0])[0] === 0 && validOrigin(null)[1] === 0]);
 `);
