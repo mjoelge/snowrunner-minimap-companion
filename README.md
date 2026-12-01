@@ -13,7 +13,7 @@ What it shows:
 - your truck, trailers and cargo drawn with the game's own map models, moving and turning as you drive
 - the game's fog of war, discovered markers, other vehicles and players in co-op
 - tasks, contracts and contests with their texts, progress and rewards; "Start" one to get guidance to it
-- your own waypoint route (kept on the device), and optionally the route placed on the in-game map
+- your own waypoint route, pins and pings (kept on the device), and optionally the route placed on the in-game map
 
 ## Install
 Download the build for your system from the latest [release](../../releases), unpack it anywhere and start it.
@@ -118,3 +118,10 @@ truck has been outside that radius once). Guidance follows the phone route (or t
 - Phone waypoints are always blue. The in-game route can be shown for comparison (grey, dashed; layer
   "In-game route", off by default).
 Test: `node client/tests/route.test.js`.
+
+## Map controls
+- **Auto zoom** (next to + / −): on, the zoom follows your speed; off, your zoom stays and the map still follows
+  the truck. A pan or pinch pauses following until you drive on.
+- **Show trail** (in the Route panel): the line behind your truck, the last 5 km driven.
+- **Pins and pings:** press and hold the map, then **Pin location** (stays until you press and hold it and choose
+  **Unpin**) or **Ping location** (flashes for 30 seconds). Both are on this device only for now.
