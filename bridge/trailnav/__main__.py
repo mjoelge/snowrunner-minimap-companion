@@ -51,6 +51,13 @@ def cmd_diagnose(a):
         gp.stop()
 
 
+def cmd_coop_check(a):
+    from .coop import run
+    from .maps.inventory import find_install, level_paks
+    inst = find_install(a.game_dir)
+    run(inst, level_paks(inst) if inst else {})
+
+
 def cmd_serve(a):
     from .api.server import run
     run(a)
@@ -86,6 +93,8 @@ def main(argv=None):
                    help="satellite map pack folder (see satellite/README.md; default: the bundled pack); "
                         "used instead of the generated relief maps where they check out (env: TRAILNAV_SATELLITE)")
     s.set_defaults(fn=cmd_serve)
+    c = sub.add_parser("coop-check", help="read-only report to compare between two players in one co-op session")
+    c.set_defaults(fn=cmd_coop_check)
     b = sub.add_parser("build-map")
     b.add_argument("levels", nargs="+")
     b.add_argument("--force", action="store_true")

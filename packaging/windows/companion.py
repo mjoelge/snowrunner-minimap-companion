@@ -56,6 +56,11 @@ def open_when_ready(port: int):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if args[:1] == ["coop-check"]:
+        main(args)
+        if sys.stdin and sys.stdin.isatty():
+            input("\nPress Enter to close.")
+        sys.exit(0)
     auto_update = "--auto-update" in args
     if auto_update:
         args.remove("--auto-update")

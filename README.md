@@ -51,7 +51,7 @@ For example, run `./SnowrunnerMinimapCompanion --auto-update` on Linux or
 starts. The updater installs into TrailNav's data folder and preserves the previous install and its settings.
 Pass `--no-update-check` to skip the check.
 
-For maintainers, push a new version tag such as `v0.1.5` after pushing source changes. GitHub Actions publishes
+For maintainers, push a new version tag such as `v0.1.6` after pushing source changes. GitHub Actions publishes
 the update after both platform builds pass their smoke checks. Satellite maps are published separately (see
 `satellite/README.md`).
 
@@ -118,6 +118,12 @@ truck has been outside that radius once). Guidance follows the phone route (or t
 - Phone waypoints are always blue. The in-game route can be shown for comparison (grey, dashed; layer
   "In-game route", off by default).
 Test: `node client/tests/route.test.js`.
+
+## Co-op check
+Playing together: while both are on the same map, each runs **`Co-op check.bat`** (Windows) or `./coop-check.sh`
+(Linux; from source: `python -m trailnav coop-check`) and compares the two reports (also saved as `coop-check.txt`
+in the app's data folder). It shows the trucks, trailers and cargo it recognises and short fingerprints of the
+session; nothing is sent anywhere.
 
 ## Map controls
 - **Auto zoom** (next to + / −): on, the zoom follows your speed; off, your zoom stays and the map still follows
