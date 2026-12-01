@@ -2,26 +2,38 @@
 
 The app uses satellite-style maps from `.tmap` files, one per level: `level_ru_05_01.tmap` and so on.
 
-## Building them from renders
-Renders are square images named `<anything> (<level id>).jpg` (or `<level id>.jpg`), at least full resolution you
-want shown; they are never downscaled. Build them with:
+## Updating maps (`packaging/maps.py`)
+Run from the repository on a PC with SnowRunner installed. The first run, pass your Blender map project once
+(`--blender-project DIR`); the folders are remembered. Defaults: renders in `~/SnowRunner-Renders`, built maps in
+`~/SnowRunner-MapTiles`.
 
-```
-python packaging/tile_maps.py RENDER_DIR OUT_DIR --jobs 5
-```
+| Step | Command |
+|---|---|
+| What changed? | `python packaging/maps.py status` |
+| Re-render after editing a scene | `python packaging/maps.py render factory` |
+| Build new or changed renders | `python packaging/maps.py build` |
+| Look at the result | `python packaging/maps.py preview factory` |
+| Publish what differs | `python packaging/maps.py publish` (asks first) |
+| All in one | `python packaging/maps.py update factory --render` |
 
-Each render must frame the level's terrain (its longer side) plus an 8 % margin, centred. The license and
-attribution in `satellite/maps.json` are stored inside each file and shown on the map.
+Maps are named by level id or part of the name. A map's picture comes from, first match wins:
+1. `<renders>/edits/<name> (<level id>).png|tif|jpg`: an image you edited (export it at full size, 16384 px)
+2. `<renders>/<name> (<level id>)/`: the render's tiles, once it has a `DONE` file
+3. `<renders>/<name> (<level id>).jpg`
 
-## Publishing
-Upload the files as assets of a release tagged `satellite-maps` (each asset is well under GitHub's 2 GB limit):
+`render` uses your saved `.blend` scene, so manual scene edits are kept; `--rebuild-scene` regenerates it from the
+game (the old one is saved as `.blend.before-rebuild`). The previous render is kept in `<renders>/previous/`. The
+renderer waits while SnowRunner is running.
 
-```
-gh release create satellite-maps --prerelease --title "Satellite maps" --notes "Pre-tiled maps" OUT_DIR/*.tmap
-```
+To preview a built map in the app: `python -m trailnav serve --satellite ~/SnowRunner-MapTiles`.
 
-(or `gh release upload satellite-maps --clobber OUT_DIR/level_x.tmap` to replace one). The packaged app downloads each
-map when it is first opened. Only publish images you are allowed to redistribute.
+Each render must frame the level's terrain (its longer side) plus an 8 % margin, centred; the images are never
+downscaled. The license and attribution in `satellite/maps.json` are stored inside each file and shown on the map.
+
+## How apps get updates
+Maps are assets of the `satellite-maps` release. The packaged app downloads a map when it is first opened, and on
+a later start fetches it again if the published file has changed (compared by checksum). Only publish images you
+are allowed to redistribute.
 
 ## Other sources
 `--satellite DIR` also accepts plain images: this folder format:

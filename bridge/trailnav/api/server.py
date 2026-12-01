@@ -106,16 +106,17 @@ class MapService:
         with self.lock:
             self.status.setdefault(level, st)
             out = self.status[level]
-        if self.downloader and level in self.paks and level not in self.satellite and self.downloader.wanted(level):
+        if self.downloader and level in self.paks and self.downloader.wanted(level, self.satellite.get(level)):
             threading.Thread(target=self._download, args=(level,), daemon=True).start()
         return out
 
     def _download(self, level):
-        path = self.downloader.fetch(level)
+        path = self.downloader.fetch(level, self.satellite.get(level))
         if path:
-            self.satellite[level] = path
-            while self.status.get(level, {}).get("state") == "building":     # let the relief map finish first
+            while self.status.get(level, {}).get("state") == "building":     # let the current build finish first
                 time.sleep(1)
+            self.satellite[level] = path
+            self.sat_started.discard(level)                                  # a new file: build it (again)
             if self._sat_wanted(level):
                 self.sat_started.add(level)
                 self._build_sat(level)

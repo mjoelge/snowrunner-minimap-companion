@@ -11,6 +11,7 @@ uncompressed zip: meta.json + tiles/<z>/<x>_<y>.webp. Placement: the render fram
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -48,6 +49,44 @@ def find_renders(root: str) -> dict[str, tuple[str, str]]:
     return out
 
 
+def render_tiles(folder: str) -> list[str]:
+    """The tile_<row>_<column>.png files of a finished render folder, row by row; [] if the grid isn't complete."""
+    names = {f for f in os.listdir(folder) if re.fullmatch(r"tile_\d+_\d+\.png", f)}
+    n = int(round(math.sqrt(len(names))))
+    want = [f"tile_{j}_{i}.png" for j in range(n) for i in range(n)]
+    return [os.path.join(folder, f) for f in want] if n and set(want) == names else []
+
+
+def fingerprint(src: str) -> str:
+    """Changes whenever the render does (file names, sizes and times)."""
+    files = render_tiles(src) if os.path.isdir(src) else [src]
+    h = hashlib.sha256()
+    for f in files:
+        st = os.stat(f)
+        h.update(f"{os.path.basename(f)} {st.st_size} {int(st.st_mtime)}\n".encode())
+    return h.hexdigest()[:16]
+
+
+def load_render(src: str) -> Image.Image:
+    """A render as one RGB image: a single file, or a folder of render tiles (stitched, no re-compression)."""
+    if not os.path.isdir(src):
+        with Image.open(src) as im:
+            return im.convert("RGB")
+    tiles = render_tiles(src)
+    if not tiles:
+        raise ValueError(f"{os.path.basename(src)}: incomplete render tiles")
+    n = int(round(math.sqrt(len(tiles))))
+    with Image.open(tiles[0]) as first:
+        t = first.width
+    full = Image.new("RGB", (t * n, t * n))
+    for k, path in enumerate(tiles):
+        with Image.open(path) as im:
+            if im.size != (t, t):
+                raise ValueError(f"{os.path.basename(path)}: tile is {im.size}, expected {t}x{t}")
+            full.paste(im.convert("RGB"), ((k % n) * t, (k // n) * t))
+    return full
+
+
 def credit() -> dict:
     """License and attribution of the renders, from the bundled satellite/maps.json (shown on the map)."""
     try:
@@ -68,15 +107,15 @@ def bounds_for(pak_path: str, level: str) -> dict:
 
 def tile_one(level: str, src: str, name: str, pak_path: str, out_dir: str) -> tuple[str, float, int]:
     t0 = time.time()
-    with Image.open(src) as im:
-        im = im.convert("RGB")
+    source = fingerprint(src)
+    with load_render(src) as im:
         w, h = im.size
         n = w // TILE_PX
         if w != h or w % TILE_PX or n & (n - 1):
             raise ValueError(f"{os.path.basename(src)}: needs a square power-of-two number of {TILE_PX}px tiles, is {w}x{h}")
         max_zoom = int(math.log2(n))
         meta = {"format": 1, "levelId": level, "name": name, "widthPx": w, "tilePx": TILE_PX, "maxZoom": max_zoom,
-                "bounds": bounds_for(pak_path, level), **credit()}
+                "bounds": bounds_for(pak_path, level), "source": source, **credit()}
         tmp = os.path.join(out_dir, f".{level}{TMAP_EXT}.tmp")
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
             z.writestr("meta.json", json.dumps(meta))

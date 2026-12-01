@@ -217,24 +217,50 @@ def test_tiled_map_round_trip(tmp_path, monkeypatch):
         assert c.get("/api/v1/maps/level_us_01_01/tiles/1/2/0", headers=h).status_code == 404
 
 
-def test_missing_maps_are_downloaded_once(tmp_path, monkeypatch):
+def test_missing_and_updated_maps_are_downloaded(tmp_path, monkeypatch):
+    """A map is fetched when missing, again when a newer one is published, never over the user's own files."""
+    import hashlib
     import subprocess
+    import zipfile
     from trailnav.maps import download as dl
-    got = []
+
+    def tmap(level, tag):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("meta.json", json.dumps({"format": 1, "levelId": level, "widthPx": 256, "tilePx": 256,
+                                                "maxZoom": 0, "tag": tag}))
+        return b.getvalue()
+    release = {"level_tx": tmap("level_tx", 1), "level_other": tmap("level_wrong", 1), "level_bad": tmap("level_bad", 1)}
+    calls = []
 
     def fake_run(cmd, **kw):
-        got.append(cmd)
+        calls.append(cmd)
+        if cmd[1] == "api":
+            assets = [{"name": k + ".tmap", "digest": "sha256:" + ("0" * 64 if k == "level_bad"
+                       else hashlib.sha256(v).hexdigest())} for k, v in release.items()]
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"assets": assets}), "")
         name = cmd[cmd.index("--pattern") + 1]
         with open(os.path.join(cmd[cmd.index("--dir") + 1], name), "wb") as f:
-            with __import__("zipfile").ZipFile(f, "w") as z:
-                z.writestr("meta.json", json.dumps({"format": 1, "levelId": "level_tx", "widthPx": 256, "tilePx": 256,
-                                                    "maxZoom": 0}))
+            f.write(release[name[:-5]])
         return subprocess.CompletedProcess(cmd, 0, "", "")
     monkeypatch.setattr(dl.shutil, "which", lambda x: "/usr/bin/gh")
     monkeypatch.setattr(dl.subprocess, "run", fake_run)
-    d = dl.MapDownloader(str(tmp_path / "sat"), log=lambda *a: None)
+    dest = str(tmp_path / "sat")
+    d = dl.MapDownloader(dest, log=lambda *a: None)
     assert d.wanted("level_tx") and not d.wanted("level_tx") and not d.wanted("../evil")
-    assert d.fetch("level_tx").endswith("level_tx.tmap")
-    assert got[0][:4] == ["/usr/bin/gh", "release", "download", "satellite-maps"]
-    assert d.fetch("level_other") is None                                # the file inside names another level
-    assert not os.path.exists(tmp_path / "sat" / "level_other.tmap")
+    first = d.fetch("level_tx")
+    assert first.endswith(".tmap") and sat.discover(dest) == {"level_tx": first}
+    assert d.fetch("level_tx", first) is None                              # up to date: nothing downloaded again
+    assert d.fetch("level_other") is None and d.fetch("level_bad") is None  # wrong contents / checksum mismatch
+    assert d.fetch("level_unpublished") is None
+    # a newer version is published: the next start fetches it and drops the old file
+    release["level_tx"] = tmap("level_tx", 2)
+    d2 = dl.MapDownloader(dest, log=lambda *a: None)
+    assert d2.wanted("level_tx", first)
+    second = d2.fetch("level_tx", first)
+    assert second and second != first and not os.path.exists(first)
+    assert sat.discover(dest) == {"level_tx": second}
+    assert not d2.wanted("level_mine", str(tmp_path / "mine" / "level_mine.tmap"))   # not ours: never replaced
+    # no connection: keep what is there
+    monkeypatch.setattr(dl.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "offline"))
+    assert dl.MapDownloader(dest, log=lambda *a: None).fetch("level_tx", second) is None and os.path.exists(second)

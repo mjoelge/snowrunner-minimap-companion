@@ -34,6 +34,7 @@ SAT_VERSION = 1
 TILE_PX = 256
 TMAP_EXT = ".tmap"          # pre-tiled map built by packaging/tile_maps.py (opens without processing)
 FRAME_MARGIN = 1.08         # our renders frame the terrain's longer side plus 8 %, centred
+TMAP_NAME = re.compile(r"(level_[a-z0-9_]{2,40}?)(?:\.[0-9a-f]{8})?\.tmap")   # optional version suffix
 Image.MAX_IMAGE_PIXELS = None
 
 
@@ -79,10 +80,14 @@ def discover(root: str) -> dict[str, str]:
         stem, ext = os.path.splitext(name)
         if ext.lower() in IMAGE_EXTS and LEVEL_RE.match(stem) and stem not in out:
             out[stem] = os.path.join(root, name)
+    newest: dict[str, float] = {}
     for name in sorted(os.listdir(root)):                 # pre-tiled maps win over images
-        stem, ext = os.path.splitext(name)
-        if ext.lower() == TMAP_EXT and LEVEL_RE.match(stem):
-            out[stem] = os.path.join(root, name)
+        m = TMAP_NAME.fullmatch(name)
+        if m:                                              # several versions of a map: the newest one
+            p = os.path.join(root, name)
+            t = os.path.getmtime(p)
+            if t >= newest.get(m[1], 0):
+                newest[m[1]], out[m[1]] = t, p
     return out
 
 

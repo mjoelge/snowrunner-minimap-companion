@@ -75,7 +75,8 @@ the `satellite-maps` release. The packaged app downloads a map the first time yo
 login, because the repository is private) and shows the relief map drawn from your game files until it arrives; after
 that the map opens instantly. Without GitHub CLI, copy `.tmap` files into the app's `satellite/` data folder
 (`~/.local/share/trailnav/satellite`, or `%LOCALAPPDATA%\TrailNav\satellite`) or use `--satellite DIR`. See
-`satellite/README.md` for the formats and how to build and publish them.
+`satellite/README.md` for the formats. After editing or re-rendering maps, `python packaging/maps.py` builds and
+publishes the changed ones; apps pick up new versions on their next start.
 
 ## Look and feel
 The phone UI follows SnowRunner's own menus: condensed uppercase type, grungy translucent panels, yellow brush
