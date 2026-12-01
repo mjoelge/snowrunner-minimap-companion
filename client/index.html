@@ -27,10 +27,6 @@
     <div><div id="g-label"></div><strong id="g-dist">–</strong><span class="bearing" id="g-brg">–</span>
     <span class="straight">Straight line</span></div>
   </div>
-  <div id="mission-card" class="hidden">
-    <button id="mc-open" aria-label="Mission details"><span id="mc-kind"></span><strong id="mc-title"></strong><span id="mc-step"></span></button>
-    <button id="mc-stop" class="btn small-btn" aria-label="Stop mission guidance">✕</button>
-  </div>
 </header>
 
 <section id="waiting" class="hidden" aria-labelledby="waiting-title">
@@ -65,8 +61,6 @@
     <nav id="tools" aria-label="Map tools">
       <button id="btn-layers" class="btn" aria-label="Map layers" aria-controls="layersheet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5"/></svg>Layers</button>
       <button id="btn-wp" class="btn" aria-label="Waypoint mode" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 21V4m0 1c4-5 8 5 14 0v9c-6 5-10-5-14 0"/></svg>Route</button>
-      <button id="btn-missions" class="btn" aria-label="Missions: tasks, contracts and contests" aria-controls="missionsheet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H5v17h14V4h-3 M8 3h8v3H8z M8 11l2 2 4-4 M8 17h8"/></svg>Missions</button>
-      <button id="btn-pc" class="btn" aria-label="PC minimap remote" aria-controls="pcsheet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H3z M12 17v4m-5 0h10"/></svg>PC map</button>
       <button id="btn-phone" class="btn hidden" aria-label="Connect phone" aria-controls="pairsheet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10v20H7z M11 18h2"/></svg>Pair phone</button>
     </nav>
     <section id="editbar" class="hidden" aria-label="Private route editor">
@@ -95,22 +89,9 @@
   <div id="layer-list"></div>
 </dialog>
 
-<dialog id="pcsheet" class="sheet" aria-labelledby="pcsheet-title">
-  <div class="sheet-head"><h2 class="brush" id="pcsheet-title">PC minimap</h2><button id="pc-close" class="btn small-btn" aria-label="Close">✕</button></div>
-  <p class="hint" id="pc-host">–</p>
-  <div class="row"><span>On-screen map</span><button id="pc-visible" class="toggle" role="switch" aria-label="Show on-screen PC map" aria-checked="false"><span class="switch-track"></span></button></div>
-  <div class="row"><span>Orientation</span><div class="seg" id="pc-mode"><button data-v="heading">Heading up</button><button data-v="north">North up</button></div></div>
-  <div class="row"><span>Zoom</span><div class="seg"><button id="pc-zout" aria-label="Zoom PC map out">−</button><button id="pc-zin" aria-label="Zoom PC map in">+</button></div></div>
-  <div class="row"><span>Size</span><div class="seg" id="pc-size"><button data-v="220">S</button><button data-v="320">M</button><button data-v="400">L</button><button data-v="520">XL</button></div></div>
-</dialog>
 
-<dialog id="missionsheet" class="sheet" aria-labelledby="missionsheet-title">
-  <div class="sheet-head"><button id="ms-back" class="btn small-btn hidden" aria-label="Back to list">‹</button><h2 class="brush" id="missionsheet-title">Missions</h2><button id="ms-close" class="btn small-btn" aria-label="Close">✕</button></div>
-  <div id="ms-body"></div>
-</dialog>
 
 <div id="overlay-msg" class="center-msg hidden"></div>
-<div id="map-credit" aria-label="Map imagery credit"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

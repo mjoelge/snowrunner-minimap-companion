@@ -94,7 +94,16 @@ function paintMarker(ctx, category) {
   ctx.stroke(markerPaths.get(path));
 }
 // Game art (panels, brushes) is used when the bridge can decode it from the player's install.
-fetch("/ui/panel-wide.png").then((r) => { if (r.status === 200) document.body.classList.add("game-art"); }).catch(() => {});
+try { const t = params.get("text") || localStorage.getItem("tn.text"); if (t === "1" || t === "2") { localStorage.setItem("tn.text", t); document.documentElement.classList.toggle("t2", t === "2"); } } catch (_) {}
+{
+  const ready = () => document.body.classList.add("ui-ready"), cap = setTimeout(ready, 2000);
+  const img = (u) => new Promise((ok) => { const i = new Image(); i.onload = i.onerror = () => ok(); i.src = u; });
+  fetch("/ui/panel-wide.png").then((r) => {
+    if (r.status !== 200) return;
+    document.body.classList.add("game-art");
+    return Promise.all(["/ui/panel-wide.png", "/ui/panel-tall.png", "/ui/brush-yellow.png"].map(img));
+  }).catch(() => {}).finally(() => { clearTimeout(cap); ready(); });
+}
 function loadLayers() {
   let saved = {}; try { saved = JSON.parse(localStorage.getItem("tn.layers") || "{}"); } catch (_) {}
   const o = {}; for (const [k, , def] of LAYERS) o[k] = k in saved ? !!saved[k] : def; return o;
@@ -177,7 +186,6 @@ function connect() {
 function onDisplay(d) {
   S.display = d;
   if (OVERLAY) { S.view.mode = d.pcMinimap.mode; S.view.mpp = RELIEF_MPP / d.pcMinimap.scale; }
-  renderPcSheet();
 }
 
 function onState(d) {
@@ -188,13 +196,8 @@ function onState(d) {
   const previousLevel = S.latest && S.latest.levelId;
   S.latest = d;
   if (S.display && d.displayRevision !== S.display.revision) api("/display").then(onDisplay).catch(() => {});
-  if (S.display && d.pcMinimapConnected !== S.display.pcMinimapHost.connected) {
-    S.display.pcMinimapHost.connected = d.pcMinimapConnected; renderPcSheet();
-  }
   if (d.levelId && d.map && d.map.state === "ready") { ensureManifest(d.levelId, d.map.mapRevision); ensurePois(d.levelId, d.poiRevision || d.map.mapRevision); }
   ensureFog(d);
-  if (d.levelId && d.objectivesRevision && !OVERLAY) ensureObjectives(d.levelId, d.objectivesRevision);
-  if (d.levelId !== previousLevel) updateMissionCard();
   if (S.editGame && d.levelId !== previousLevel) updateEditBar();
   if (!d.valid || !d.pose) return;
   const now = performance.now();
@@ -537,7 +540,6 @@ function frame() {
     ctx.strokeStyle = "#65cfff"; ctx.lineWidth = 3; ctx.stroke();
     for (let i = pts.length - 1; i >= 0; i--) drawPin(...pts[i], i + 1, "#1aa6d9", "#bff0ff", 12);
   }
-  drawMission(level, m, vp);
   drawPinsAndPings(level, m, vp);
   // the player's truck with its trailer and cargo, on top
   drawFleet(fleet, "self");
@@ -546,8 +548,6 @@ function frame() {
   $("compass-n").style.transform = `rotate(${na}rad)`;
   S.vp = vp; S.m = m;
   updateScaleBar(m, vp);
-  const credit = m.attribution || "";                       // satellite map pack credit (license requirement)
-  if ($("map-credit").textContent !== credit) $("map-credit").textContent = credit;
 }
 
 function updateScaleBar(m, vp) {
@@ -863,13 +863,6 @@ function updateHud(d, fresh, pose) {
     const dE = pr[0].eastM - pose.e, dN = pr[0].northM - pose.n;
     g = { distanceM: Math.hypot(dE, dN), bearingDeg: wrap360(Math.atan2(dE, dN) * 180 / Math.PI) };
     gLabel = `Waypoint 1 of ${pr.length}`;
-  } else if (d && d.valid && pose && trackedId(d.levelId) && !OVERLAY) {
-    const o = objById(d.levelId, trackedId(d.levelId)), nx = o && missionNext(o, d.levelId);
-    if (nx && nx.place) {
-      const dE = nx.place.eastM - pose.e, dN = nx.place.northM - pose.n;
-      g = { distanceM: Math.hypot(dE, dN), bearingDeg: wrap360(Math.atan2(dE, dN) * 180 / Math.PI) };
-      gLabel = nx.label || nx.place.name || plain(o.title);
-    }
   }
   if (!g && d && d.guidance && S.layers.gameroute) {
     g = d.guidance;
@@ -922,8 +915,6 @@ canvas.addEventListener("pointermove", (ev) => {
 const endPtr = (ev) => {
   if (ev.type === "pointerup" && S.editGame && gesture && !gesture.moved && !gesture.pinch && pointers.size === 1 &&
       performance.now() - gesture.t < 450) editTap(ev.clientX, ev.clientY);
-  else if (ev.type === "pointerup" && !S.editGame && !OVERLAY && gesture && !gesture.moved && !gesture.pinch && !gesture.long && pointers.size === 1 &&
-      performance.now() - gesture.t < 450) missionTap(ev.clientX, ev.clientY);
   pointers.delete(ev.pointerId); clearTimeout(longPress); if (!pointers.size) gesture = null;
 };
 canvas.addEventListener("pointerup", endPtr); canvas.addEventListener("pointercancel", endPtr);
@@ -1105,357 +1096,6 @@ $("edit-done").onclick = () => setEdit(false);
 $("edit-fetch").onclick = fetchRoute;
 $("edit-clear").onclick = clearRoute;
 
-// ------------------------------------------------------------------ missions (tasks, contracts, contests)
-// Definitions and texts come from the player's own install, progress from their own save (bridge
-// /objectives/<level>). "Start" is the phone's own guidance (like Google Maps' Start): it tracks the mission on
-// this device, shows the next place to go and points the guidance at it. The phone never writes to the game, so a
-// mission still has to be accepted in the game (task giver or the in-game map) before deliveries count.
-S.obj = {};                       // levelId -> {revision, session, objectives} | "loading"
-S.ms = { tab: "contract", open: null, spoilers: false, filter: null };
-const KINDS = [["contract", "Contracts"], ["task", "Tasks"], ["contest", "Contests"]];
-const KIND_ONE = { contract: "Contract", task: "Task", contest: "Contest" };
-const STATUS = { active: "Active", done: "Completed", available: "Available", locked: "Locked",
-  undiscovered: "Undiscovered", unknown: "Progress unknown" };
-const STATUS_ORDER = { active: 0, available: 1, unknown: 2, locked: 3, done: 4, undiscovered: 5 };
-
-function ensureObjectives(level, rev) {
-  const cur = S.obj[level];
-  if (cur && (cur === "loading" || cur.revision === rev)) return;
-  if (cur === undefined || typeof cur === "object" || cur === "error") {
-    const keep = typeof cur === "object" ? cur : null;
-    S.obj[level] = "loading";
-    api(`/objectives/${level}`).then((r) => { S.obj[level] = r; onObjectives(level, keep); })
-      .catch(() => { S.obj[level] = keep || "error"; if (keep) keep.revision = null; setTimeout(() => { if (S.obj[level] === "error") delete S.obj[level]; }, 10000); });
-  }
-}
-function objList(level) { const o = S.obj[level]; return o && typeof o === "object" ? o.objectives : []; }
-function objById(level, id) { return objList(level).find((o) => o.id === id) || null; }
-function trackKey(level) { return `tn.track.${level}`; }
-function trackedId(level) { try { return level ? localStorage.getItem(trackKey(level)) : null; } catch (_) { return null; } }
-function setTracked(level, id) {
-  try { id ? localStorage.setItem(trackKey(level), id) : localStorage.removeItem(trackKey(level)); } catch (_) {}
-  updateMissionCard();
-}
-function onObjectives(level, prev) {
-  const id = trackedId(level), now = objById(level, id), was = prev && prev.objectives.find((o) => o.id === id);
-  if (now && was && now.state.status === "done" && was.state.status !== "done" && navigator.vibrate) navigator.vibrate([60, 80, 60, 80, 120]);
-  updateMissionCard();
-  if ($("missionsheet").open) renderMissions();
-}
-// the place a step points at, if it is on this map and has a position
-const placeHere = (p, level) => p && p.level === level && Number.isFinite(p.eastM) ? p : null;
-// The next thing to do: {place|null, text, step}. Not started -> go to the task giver (or the first step).
-function missionNext(o, level) {
-  const st = o.state || {};
-  if (st.status === "done") return { place: null, text: "Completed" };
-  if (st.status === "active") {
-    const si = st.stage || 0, stage = o.stages[si];
-    if (stage) {
-      const prog = (st.progress || [])[si] || [];
-      const i = stage.steps.findIndex((_, k) => !(prog[k] && prog[k].done));
-      const step = stage.steps[i >= 0 ? i : 0];
-      if (step) return { place: placeHere(step.target, level), label: placeLabel(step), text: stepText(step, prog[i]), step };
-    }
-  }
-  if (o.giver && o.kind !== "contract") return { place: placeHere(o.giver, level), label: o.giver.name, text: `Start at ${o.giver.name || "the task giver"}` };
-  const step = o.stages[0] && o.stages[0].steps[0];
-  return step ? { place: placeHere(step.target, level), label: placeLabel(step), text: stepText(step, null), step } : { place: null, text: "" };
-}
-// the game's own name for where a step happens: its highlighted text ("Deliver to <y>River Port</>"), else the zone
-function placeLabel(step) {
-  const m = String(step.text || "").match(/<y>(.*?)<\/>/);
-  return (m && m[1].replace(/<[^>]*>/g, "")) || (step.target && step.target.name) || "";
-}
-function plain(s) { return String(s || "").replace(/<[^>]*>/g, "").replace(/:\s*$/, ""); }
-function stepText(step, p) {
-  let t = plain(step.text) || (step.target && step.target.name ? `Go to ${step.target.name}` : "");
-  if (step.type === "deliver") t += `: ${step.cargo} ${p && p.aim ? `${p.cur}/${p.aim}` : "×" + step.count}`;
-  else if (step.type === "truck" && step.truck && !t.includes(step.truck)) t += `: ${step.truck}`;
-  return t;
-}
-// game rich text: <y>…</> is the game's yellow highlight; any other tag is dropped. Built as DOM nodes (no HTML).
-function rich(el, s) {
-  el.textContent = "";
-  String(s || "").split(/(<y>.*?<\/>)/).forEach((part) => {
-    const m = part.match(/^<y>(.*?)<\/>$/);
-    if (m) { const b = document.createElement("b"); b.className = "y"; b.textContent = m[1].replace(/<[^>]*>/g, ""); el.appendChild(b); }
-    else if (part) el.appendChild(document.createTextNode(part.replace(/<[^>]*>/g, "")));
-  });
-  return el;
-}
-function fmtDist(m) { return m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + " km" : Math.round(m) + " m"; }
-function fmtMoney(n) { return "$" + Number(n || 0).toLocaleString("en-US"); }
-function fmtTime(s) { return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
-function poseNow() { const p = currentPose(); return p && S.latest && p.key.includes("|" + S.latest.levelId + "|") ? p : null; }
-function distTo(place) {
-  const p = poseNow(); if (!p || !place) return null;
-  const dE = place.eastM - p.e, dN = place.northM - p.n;
-  return { d: Math.hypot(dE, dN), brg: wrap360(Math.atan2(dE, dN) * 180 / Math.PI) };
-}
-function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-
-function openMissions(id, filter) {
-  S.ms.open = id || null; S.ms.filter = filter || null;
-  renderMissions();
-  if (!$("missionsheet").open) $("missionsheet").showModal();
-  $("ms-body").scrollTop = 0; $("missionsheet").scrollTop = 0;
-}
-function renderMissions() {
-  const d = S.latest, level = d && d.levelId, box = $("ms-body");
-  box.textContent = "";
-  $("ms-back").classList.toggle("hidden", !S.ms.open && !S.ms.filter);
-  const data = level && S.obj[level];
-  if (!level) { $("missionsheet-title").textContent = "Missions"; box.appendChild(el("p", "hint", "Enter a map in SnowRunner to see its tasks, contracts and contests.")); return; }
-  if (!data || typeof data !== "object") {
-    $("missionsheet-title").textContent = "Missions";
-    box.appendChild(el("p", "hint", data === "error" ? "Couldn't load the missions for this map." : "Loading missions…")); return;
-  }
-  const o = S.ms.open && objById(level, S.ms.open);
-  if (o) return renderMission(box, o, level, data);
-  S.ms.open = null;
-  $("missionsheet-title").textContent = S.ms.filter ? S.ms.filter.title : "Missions";
-  if (data.session === "other") box.appendChild(el("p", "warn", "This is someone else's session: their progress isn't available, so only missions in explored land are listed, without status."));
-  let items = data.objectives;
-  if (S.ms.filter) items = items.filter((x) => S.ms.filter.ids.includes(x.id));
-  else {
-    const seg = el("div", "seg ms-tabs"); seg.setAttribute("role", "tablist");
-    for (const [k, label] of KINDS) {
-      const n = items.filter((x) => x.kind === k && x.state.status !== "undiscovered").length;
-      const b = el("button", S.ms.tab === k ? "on" : "", `${label} ${n}`); b.setAttribute("role", "tab");
-      b.setAttribute("aria-selected", String(S.ms.tab === k));
-      b.onclick = () => { S.ms.tab = k; renderMissions(); };
-      seg.appendChild(b);
-    }
-    box.appendChild(seg);
-    items = items.filter((x) => x.kind === S.ms.tab);
-  }
-  const hidden = items.filter((x) => x.state.status === "undiscovered");
-  if (!S.ms.spoilers && !S.ms.filter) items = items.filter((x) => x.state.status !== "undiscovered");
-  const tid = trackedId(level);
-  const dist = (x) => { const n = missionNext(x, level); const r = n.place && distTo(n.place); return r ? r.d : 1e9; };
-  items = items.slice().sort((a, b) => (b.id === tid) - (a.id === tid) || STATUS_ORDER[a.state.status] - STATUS_ORDER[b.state.status] || dist(a) - dist(b));
-  if (!items.length) box.appendChild(el("p", "hint", hidden.length ? "Nothing found here yet. Explore the map to discover more." : "None on this map."));
-  for (const x of items) box.appendChild(missionRow(x, level, tid));
-  if (hidden.length && !S.ms.filter) {
-    const b = el("button", "ms-more", S.ms.spoilers ? "Hide undiscovered" : `Show ${hidden.length} undiscovered (spoilers)`);
-    b.onclick = () => { S.ms.spoilers = !S.ms.spoilers; renderMissions(); };
-    box.appendChild(b);
-  }
-  if (data.session === "own") box.appendChild(el("p", "hint ms-foot", "Progress as of the game's last save."));
-}
-function statusChip(o, tracked) {
-  const s = o.state.status;
-  const c = el("span", `chip st-${s}`, tracked ? "Started" : STATUS[s] || "");
-  if (tracked) c.classList.add("st-tracked");
-  return c;
-}
-function missionRow(o, level, tid) {
-  const b = el("button", "m-row");
-  b.onclick = () => openMissions(o.id, S.ms.filter);
-  const main = el("span", "m-main");
-  main.appendChild(el("span", "m-title", o.title));
-  const n = missionNext(o, level), r = n.place && distTo(n.place);
-  const where = o.state.status === "active" ? n.text : n.label && n.label.toLowerCase() !== plain(o.title).toLowerCase() ? n.label : "";
-  const sub = [o.employer, where, r ? fmtDist(r.d) : ""].filter(Boolean).join(" · ");
-  main.appendChild(el("span", "m-sub", sub));
-  b.appendChild(main);
-  const side = el("span", "m-side");
-  const tracked = o.id === tid, s = o.state.status;
-  if (tracked || s !== "unknown") side.appendChild(statusChip(o, tracked));
-  const rw = o.rewards;
-  const money = rw.money || (rw.medals[0] && rw.medals[0].money) || 0;
-  if (money) side.appendChild(el("span", "m-rew", (rw.medals.length ? "up to " : "") + fmtMoney(money)));
-  b.appendChild(side);
-  return b;
-}
-function renderMission(box, o, level, data) {
-  rich($("missionsheet-title"), o.title);
-  const st = o.state, tid = trackedId(level), tracked = tid === o.id;
-  const meta = el("p", "m-meta", [KIND_ONE[o.kind], o.employer].filter(Boolean).join(" · "));
-  if (st.status !== "unknown" || tracked) meta.appendChild(statusChip(o, false));
-  box.appendChild(meta);
-  // actions: Start / Stop (phone guidance), show on map
-  const acts = el("div", "m-actions");
-  const go = el("button", "m-go" + (tracked ? " on" : ""), tracked ? "Stop" : "Start");
-  go.disabled = st.status === "done" && !tracked;
-  go.onclick = () => {
-    setTracked(level, tracked ? null : o.id);
-    if (!tracked) { $("missionsheet").close(); resumeFollow(performance.now()); if (navigator.vibrate) navigator.vibrate(20); }
-    else renderMissions();
-  };
-  acts.appendChild(go);
-  const next = missionNext(o, level);
-  if (next.place) { const b = el("button", "", "Show on map"); b.onclick = () => showOnMap(next.place); acts.appendChild(b); }
-  box.appendChild(acts);
-  const note = {
-    available: o.kind === "contract" ? "Not started in the game yet. Accept it in the game's Contracts menu; deliveries count from then on."
-      : o.kind === "contest" ? `Not started in the game yet. Start it in the game${o.giver && o.giver.name ? " at " + o.giver.name : ""}; the clock starts there.`
-      : `Not started in the game yet. Accept it ${o.giver && o.giver.name ? "at " + o.giver.name + " or " : ""}from the in-game map; deliveries count from then on.`,
-    locked: "Locked in the game. It unlocks after: " + o.blockers.map((b) => b.title).join(", ") + ".",
-    undiscovered: "Not discovered in the game yet.",
-    unknown: data.session === "other" ? "Progress isn't available in someone else's session." : "",
-    active: st.trackedInGame ? "Active in the game, and tracked on the in-game map." : "Active in the game.",
-    done: "Completed in the game.",
-  }[st.status];
-  if (note) box.appendChild(el("p", "hint m-note", note));
-  if (o.text) box.appendChild(rich(el("p", "m-text"), o.text));
-  // objectives
-  box.appendChild(el("h3", "layer-group", "Objectives"));
-  o.stages.forEach((stage, si) => {
-    const prog = (st.progress || [])[si] || [];
-    const doneStage = st.status === "done" || (st.status === "active" && si < (st.stage || 0));
-    const cur = st.status === "active" && si === (st.stage || 0);
-    const sec = el("div", "m-stage" + (doneStage ? " done" : "") + (cur ? " cur" : ""));
-    if (o.stages.length > 1) sec.appendChild(el("div", "m-stage-h", `Stage ${si + 1} of ${o.stages.length}` + (doneStage ? " ✓" : "")));
-    stage.steps.forEach((step, k) => sec.appendChild(stepRow(step, prog[k], doneStage, level)));
-    if (stage.pickups.length) {
-      const here = stage.pickups.filter((p) => placeHere(p, level));
-      const pr = el("div", "m-pick");
-      pr.appendChild(el("span", "", `Cargo waiting at ${here.length} spot${here.length === 1 ? "" : "s"} on this map`));
-      if (here.length) { const b = el("button", "m-mini", "Show"); b.onclick = () => showOnMap(here[0]); pr.appendChild(b); }
-      sec.appendChild(pr);
-    }
-    box.appendChild(sec);
-  });
-  // rewards
-  const rw = o.rewards;
-  box.appendChild(el("h3", "layer-group", "Rewards"));
-  if (rw.medals.length) {
-    for (const m of rw.medals) {
-      const r = el("div", "row m-medal");
-      r.appendChild(el("span", `medal ${m.medal}`, m.medal.toUpperCase()));
-      r.appendChild(el("span", "", m.timeLimitS ? `under ${fmtTime(m.timeLimitS)}` : "finish"));
-      r.appendChild(el("span", "m-rew", `${fmtMoney(m.money)} · ${m.xp} XP`));
-      box.appendChild(r);
-    }
-  } else box.appendChild(el("div", "row", `${fmtMoney(rw.money)} · ${rw.xp} XP`));
-  for (const u of rw.unlocks) box.appendChild(el("div", "row", "Unlocks " + u));
-  const req = [o.recommended, o.requiredRank ? `Rank ${o.requiredRank} required` : "",
-    o.maxDamagePct ? `Fails above ${o.maxDamagePct}% damage` : "", o.repeatable ? "Repeatable" : ""].filter(Boolean);
-  if (req.length) { box.appendChild(el("h3", "layer-group", "Notes")); for (const t of req) box.appendChild(el("div", "row", t)); }
-  if (o.blockers.length && st.status !== "locked") box.appendChild(el("p", "hint", "Unlocked by: " + o.blockers.map((b) => b.title).join(", ")));
-  if (st.status === "done" && o.doneText) { box.appendChild(el("h3", "layer-group", "Completed")); box.appendChild(rich(el("p", "m-text"), o.doneText)); }
-}
-function stepRow(step, p, doneStage, level) {
-  const done = doneStage || (p && p.done);
-  const r = el("div", "m-step" + (done ? " done" : ""));
-  const t = el("div", "m-step-t");
-  t.appendChild(el("span", "m-tick", done ? "✓" : { deliver: "▣", visit: "◎", truck: "⛟", repair: "✚" }[step.type] || "•"));
-  t.appendChild(rich(el("span", ""), step.text || (step.target ? `Go to <y>${step.target.name}</>` : "Special objective")));
-  r.appendChild(t);
-  const info = el("div", "m-step-i");
-  if (step.type === "deliver") {
-    const cur = p && p.aim ? p.cur : (done ? step.count : 0), aim = p && p.aim ? p.aim : step.count;
-    info.appendChild(el("span", "m-cargo", `${step.cargo} ${cur}/${aim}`));
-    const bar = el("span", "m-bar"); const fill = el("span", ""); fill.style.width = Math.round(100 * cur / Math.max(1, aim)) + "%"; bar.appendChild(fill); info.appendChild(bar);
-  } else if (step.type === "truck" && step.truck) info.appendChild(el("span", "m-cargo", step.truck));
-  else if (step.type === "repair") info.appendChild(el("span", "m-cargo", p && p.repaired != null ? `${p.repaired ? "Repaired" : "Not repaired"} · ${p.refueled ? "Refuelled" : "Not refuelled"}` : step.truck || ""));
-  const place = placeHere(step.target, level);
-  if (step.target && !place && step.target.level !== level) info.appendChild(el("span", "m-where", "on " + step.target.levelName));
-  if (place && !done) {
-    const r2 = distTo(place); if (r2) info.appendChild(el("span", "m-where", `${fmtDist(r2.d)} ${cardinal(r2.brg)}`));
-    const b = el("button", "m-mini", "Show"); b.onclick = () => showOnMap(place); info.appendChild(b);
-    const w = el("button", "m-mini", "+ Route"); w.title = "Add as a waypoint to this phone's route";
-    w.onclick = () => { addRoutePoint(level, place); w.textContent = "Added"; w.disabled = true; };
-    info.appendChild(w);
-  }
-  if (info.childNodes.length) r.appendChild(info);
-  return r;
-}
-function addRoutePoint(level, place) {
-  const pts = phoneRoute(level);
-  if (pts.length >= 200) return;
-  pts.push({ eastM: place.eastM, northM: place.northM });
-  if (pts.length === 1) S.routeArmed = false;
-  saveRoute(); if (S.editGame) updateEditBar();
-  if (navigator.vibrate) navigator.vibrate(20);
-}
-function showOnMap(place) {
-  $("missionsheet").close();
-  markManual(); S.view.ce = place.eastM; S.view.cn = place.northM;
-  setMpp(Math.max(S.view.mpp, 0.6));
-  S.flash = { place, until: performance.now() + 4000 };
-}
-function updateMissionCard() {
-  const d = S.latest, level = d && d.levelId, o = level && objById(level, trackedId(level));
-  $("mission-card").classList.toggle("hidden", !o);
-  if (!o) return;
-  $("mc-kind").textContent = KIND_ONE[o.kind] + (o.state.status === "done" ? " · completed" : o.state.status === "active" ? "" : o.state.status === "unknown" ? "" : " · not started in game");
-  $("mc-title").textContent = plain(o.title);
-  $("mc-step").textContent = missionNext(o, level).text;
-}
-// map overlay for the started mission: where to go now (yellow flags) and where its cargo waits (orange)
-function drawMission(level, m, vp) {
-  const o = objById(level, trackedId(level));
-  const marks = [];
-  if (o && o.state.status !== "done") {
-    const n = missionNext(o, level);
-    const st = o.state, si = st.status === "active" ? st.stage || 0 : 0, stage = o.stages[si];
-    if (stage && st.status === "active") {
-      for (const p of stage.pickups) if (placeHere(p, level)) marks.push([p, "pickup", ""]);
-      const prog = (st.progress || [])[si] || [];
-      const seen = new Set();
-      stage.steps.forEach((s, k) => {
-        const p = placeHere(s.target, level);
-        if (p && !(prog[k] && prog[k].done) && !seen.has(p.zone)) { seen.add(p.zone); marks.push([p, "target", placeLabel(s)]); }
-      });
-    }
-    if (n.place && !marks.some((x) => x[0].zone === n.place.zone)) marks.push([n.place, "target", n.label || n.place.name]);
-  }
-  if (S.flash && performance.now() < S.flash.until) marks.push([S.flash.place, "flash", S.flash.place.name]);
-  for (const [p, kind, label] of marks) {
-    const [X, Y] = pxToScreen(vp, ...toPx(m, p.eastM, p.northM));
-    if (X < -40 || Y < -40 || X > S.w + 40 || Y > S.h + 40) continue;
-    drawObjectiveMark(X, Y, kind, label);
-  }
-}
-function drawObjectiveMark(X, Y, kind, label) {
-  ctx.save(); ctx.translate(X, Y); ctx.scale(UI, UI);
-  if (kind === "pickup") {
-    ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI * 2); ctx.fillStyle = "rgba(255,138,31,0.25)"; ctx.fill();
-    ctx.lineWidth = 2.5; ctx.strokeStyle = "#ff8a1f"; ctx.stroke();
-    ctx.beginPath(); ctx.rect(-3.5, -3.5, 7, 7); ctx.fillStyle = "#ff8a1f"; ctx.fill();
-  } else {
-    const pulse = kind === "flash" ? 1 + 0.25 * Math.sin(performance.now() / 120) : 1;
-    ctx.beginPath(); ctx.arc(0, 0, 22 * pulse, 0, Math.PI * 2); ctx.fillStyle = "rgba(242,218,80,0.18)"; ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = "rgba(242,218,80,0.9)"; ctx.stroke();
-    // flag on a pole
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -26); ctx.lineWidth = 2.5; ctx.strokeStyle = "#131814"; ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(15, -21); ctx.lineTo(0, -15); ctx.closePath();
-    ctx.fillStyle = "#f2da50"; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = "#131814"; ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fillStyle = "#f2da50"; ctx.fill(); ctx.strokeStyle = "#131814"; ctx.stroke();
-    if (label) {
-      ctx.font = "700 15px 'Barlow Condensed', system-ui"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-      ctx.lineWidth = 3.5; ctx.strokeStyle = "rgba(17,22,28,0.9)"; ctx.strokeText(label.toUpperCase(), 18, -12);
-      ctx.fillStyle = "#f2da50"; ctx.fillText(label.toUpperCase(), 18, -12);
-    }
-  }
-  ctx.restore();
-}
-// tap on a map marker that starts or hosts missions -> their details
-function missionTap(X, Y) {
-  const d = S.latest, level = d && d.levelId, P = level && S.pois[level];
-  if (!S.vp || !S.m || !P || typeof P !== "object" || !objList(level).length) return false;
-  let best = null, bd = 24 * UI;
-  for (const p of P.pois) {
-    if (!S.layers[p.category]) continue;
-    const [px, py] = pxToScreen(S.vp, ...toPx(S.m, p.eastM, p.northM));
-    const dd = Math.hypot(px - X, py - Y); if (dd < bd) { bd = dd; best = p; }
-  }
-  if (!best) return false;
-  const ids = objList(level).filter((o) => (o.givers || []).includes(best.id) ||
-    o.stages.some((s) => s.steps.some((t) => t.target && t.target.zone === best.id && t.target.level === level)))
-    .filter((o) => S.ms.spoilers || o.state.status !== "undiscovered").map((o) => o.id);
-  if (!ids.length) return false;
-  if (ids.length === 1) openMissions(ids[0]);
-  else openMissions(null, { title: best.name, ids });
-  return true;
-}
-$("btn-missions").onclick = () => openMissions(null);
-$("ms-back").onclick = () => { if (S.ms.open) S.ms.open = null; else S.ms.filter = null; renderMissions(); };
-$("mc-open").onclick = () => { const l = S.latest && S.latest.levelId; openMissions(trackedId(l)); };
-$("mc-stop").onclick = () => { const l = S.latest && S.latest.levelId; if (l) setTracked(l, null); };
-
 // ------------------------------------------------------------------ layers sheet
 function renderLayers() {
   const box = $("layer-list"); box.innerHTML = "";
@@ -1496,7 +1136,7 @@ function renderLayers() {
   }
 }
 $("btn-layers").onclick = () => { renderLayers(); $("layersheet").showModal(); };
-for (const [id, close] of [["layersheet", "layers-close"], ["pcsheet", "pc-close"], ["pairsheet", "pair-close"], ["missionsheet", "ms-close"]]) {
+for (const [id, close] of [["layersheet", "layers-close"], ["pairsheet", "pair-close"]]) {
   const dialog = $(id);
   $(close).onclick = () => dialog.close();
   dialog.addEventListener("click", (event) => {
@@ -1507,27 +1147,6 @@ for (const [id, close] of [["layersheet", "layers-close"], ["pcsheet", "pc-close
   });
 }
 
-// ------------------------------------------------------------------ PC minimap remote
-function patchDisplay(p) {
-  return api("/display", { method: "PATCH", body: JSON.stringify({ pcMinimap: p }) }).then(onDisplay).catch((e) => console.warn(e));
-}
-function renderPcSheet() {
-  const d = S.display; if (!d) return;
-  const pc = d.pcMinimap, up = d.pcMinimapHost.connected;
-  $("pc-host").textContent = up ? "PC minimap window is running." :
-    "PC minimap window is not running on the PC (start scripts/overlay.sh). Settings are kept for when it starts.";
-  $("pc-visible").setAttribute("aria-checked", String(pc.visible));
-  for (const b of $("pc-mode").children) b.classList.toggle("on", b.dataset.v === pc.mode);
-  for (const b of $("pc-size").children) b.classList.toggle("on", +b.dataset.v === pc.size);
-
-}
-$("btn-pc").onclick = () => { renderPcSheet(); $("pcsheet").showModal(); };
-
-$("pc-visible").onclick = () => S.display && patchDisplay({ visible: !S.display.pcMinimap.visible });
-for (const b of $("pc-mode").children) b.onclick = () => patchDisplay({ mode: b.dataset.v });
-for (const b of $("pc-size").children) b.onclick = () => patchDisplay({ size: +b.dataset.v });
-$("pc-zin").onclick = () => S.display && patchDisplay({ scale: Math.min(8, S.display.pcMinimap.scale * 1.5) });
-$("pc-zout").onclick = () => S.display && patchDisplay({ scale: Math.max(0.05, S.display.pcMinimap.scale / 1.5) });
 
 async function showPairing() {
   const body = $("pair-body"); body.textContent = "Getting pairing code…"; $("pairsheet").showModal();
