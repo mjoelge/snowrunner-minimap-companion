@@ -120,10 +120,11 @@ truck has been outside that radius once). Guidance follows the phone route (or t
 Test: `node client/tests/route.test.js`.
 
 ## Co-op check
-Playing together: while both are on the same map, each runs **`Co-op check.bat`** (Windows) or `./coop-check.sh`
+Playing together: while both are on the same map, **each first adds two points on the in-game map**, then runs **`Co-op check.bat`** (Windows) or `./coop-check.sh`
 (Linux; from source: `python -m trailnav coop-check`) and compares the two reports (also saved as `coop-check.txt`
-in the app's data folder). It shows the trucks, trailers and cargo it recognises and short fingerprints of the
-session; nothing is sent anywhere.
+in the app's data folder). It shows the trucks, trailers and cargo it recognises, your route points, short
+fingerprints of the session, and the map positions the game holds (to see whether it shares route points between
+players); nothing is sent anywhere. `python -m trailnav coop-compare A.txt B.txt` compares two reports.
 
 ## Map controls
 - **Auto zoom** (next to + / −): on, the zoom follows your speed; off, your zoom stays and the map still follows

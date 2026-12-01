@@ -58,6 +58,12 @@ def cmd_coop_check(a):
     run(inst, level_paks(inst) if inst else {})
 
 
+def cmd_coop_compare(a):
+    from .coop import compare
+    texts = [open(p, encoding="utf-8", errors="replace").read() for p in (a.report_a, a.report_b)]
+    print("\n".join(compare(*texts)))
+
+
 def cmd_serve(a):
     from .api.server import run
     run(a)
@@ -95,6 +101,10 @@ def main(argv=None):
     s.set_defaults(fn=cmd_serve)
     c = sub.add_parser("coop-check", help="read-only report to compare between two players in one co-op session")
     c.set_defaults(fn=cmd_coop_check)
+    cc = sub.add_parser("coop-compare", help="compare two players' co-op check reports")
+    cc.add_argument("report_a")
+    cc.add_argument("report_b")
+    cc.set_defaults(fn=cmd_coop_compare)
     b = sub.add_parser("build-map")
     b.add_argument("levels", nargs="+")
     b.add_argument("--force", action="store_true")
