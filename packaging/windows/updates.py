@@ -1,16 +1,17 @@
-"""Check private GitHub releases using the user's locally authenticated GitHub CLI."""
+"""Check the public GitHub releases for a newer build (no account or GitHub CLI needed)."""
 import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
 import zipfile
 from pathlib import Path
 
+from trailnav import update_info
 from trailnav.config import data_dir
 
 APP = "SnowrunnerMinimapCompanion"
@@ -37,19 +38,30 @@ def child_env():
     return env
 
 
-def gh(*args, timeout=15):
-    exe = shutil.which("gh")
-    if not exe:
-        raise RuntimeError("Install GitHub CLI and run gh auth login to check for updates.")
-    env = child_env()
-    env["GH_PROMPT_DISABLED"] = "1"
-    result = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout, env=env)
-    if result.returncode:
-        raise RuntimeError(f"Check that gh auth login has access to {REPOSITORY}.")
-    return result.stdout
+def fetch_latest():
+    """The newest release as GitHub's API describes it (unauthenticated: the repository is public)."""
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{REPOSITORY}/releases/latest",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": APP})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.load(response)
 
 
-def install(tag, digest):
+def download(url, path):
+    """Save a release asset and return its SHA-256."""
+    if not url.startswith(f"https://github.com/{REPOSITORY}/releases/download/"):
+        raise RuntimeError("Unexpected download address for the release.")
+    digest = hashlib.sha256()
+    request = urllib.request.Request(url, headers={"User-Agent": APP})
+    with urllib.request.urlopen(request, timeout=60) as response, open(path, "wb") as out:
+        for chunk in iter(lambda: response.read(1 << 20), b""):
+            digest.update(chunk)
+            out.write(chunk)
+    return digest.hexdigest()
+
+
+def install(tag, asset):
+    digest = asset.get("digest")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest or ""):
         raise RuntimeError("GitHub did not provide a SHA-256 digest for the release.")
     root = Path(data_dir()) / "updates"
@@ -62,10 +74,7 @@ def install(tag, digest):
     with tempfile.TemporaryDirectory(dir=root) as temp:
         temp = Path(temp)
         archive = temp / ASSET
-        gh("release", "download", tag, "--repo", REPOSITORY, "--pattern", ASSET,
-           "--dir", str(temp), timeout=300)
-        with archive.open("rb") as stream:
-            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+        checksum = download(asset["browser_download_url"], archive)
         if digest != f"sha256:{checksum}":
             raise RuntimeError("The downloaded package failed SHA-256 verification.")
         unpacked = temp / "unpacked"
@@ -97,16 +106,17 @@ def check(install_on_start, args):
         build = Path(sys._MEIPASS, "release-version.txt").read_text(encoding="utf-8-sig").strip()
         if not version(build):
             return False
-        release = json.loads(gh("api", f"repos/{REPOSITORY}/releases/latest"))
+        release = fetch_latest()
         tag = release["tag_name"]
         asset = next((a for a in release["assets"] if a["name"] == ASSET and a["state"] == "uploaded"), None)
         if not asset or version(tag) <= version(build):
             return False
+        update_info.set_available(tag, f"{RELEASES}/tag/{tag}")
         print(f"Update available: {tag} — {RELEASES}/tag/{tag}", flush=True)
         if not install_on_start:
             print("Start the companion with --auto-update to download and run the update.", flush=True)
             return False
-        executable = install(tag, asset.get("digest"))
+        executable = install(tag, asset)
         env = child_env()
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
         subprocess.Popen([str(executable), *args, "--auto-update"], env=env)

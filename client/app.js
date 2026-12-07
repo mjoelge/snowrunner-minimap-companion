@@ -151,6 +151,16 @@ async function boot() {
   if (isLoopback && !OVERLAY) $("btn-phone").classList.remove("hidden");
   connect();
   requestAnimationFrame(frame);
+  if (isLoopback && !OVERLAY) showUpdate();
+}
+
+// A newer release than this build (the launcher checks GitHub on start); shown on the PC only.
+async function showUpdate() {
+  const u = await api("/update").catch(() => null);
+  const a = u && u.available;
+  if (!a || !/^v[\d.]+$/.test(a.tag) || !String(a.url).startsWith("https://github.com/")) return;
+  const el = $("update-note");
+  el.textContent = `Update ${a.tag}`; el.href = a.url; el.classList.remove("hidden");
 }
 
 function showMsg(title, sub) {

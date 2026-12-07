@@ -35,6 +35,7 @@ from ..telemetry.session import local_steam_id
 from ..maps import extract
 from ..maps import satellite as sat_mod
 from ..maps.download import MapDownloader
+from .. import update_info
 from ..maps.inventory import find_install, level_names, level_paks, save_dir, strings_text
 from ..maps.pois import CATEGORY_ORDER, name_for, string_table
 from ..navigation.display import DisplayState
@@ -697,6 +698,12 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
         return JSONResponse({"levelId": level, "session": "own" if prog else ("other" if live else "demo"),
                              "revision": f"{level}-{prog.revision if prog else ('session' if live else 'demo')}",
                              "objectives": out}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/v1/update")
+    async def get_update(request: Request):
+        """A newer release than this build, found by the launcher's update check (null otherwise)."""
+        require(request)
+        return {"available": update_info.available}
 
     @app.get("/api/v1/display")
     async def get_display(request: Request, host: int = 0):

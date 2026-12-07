@@ -46,9 +46,10 @@ Tested so far with the Steam version (build 26218478) on Linux; the Windows buil
 the game.
 
 ## Updates
-The repository and downloads are private. Sign in to GitHub with an account that has access to this repository.
-For update checks, install [GitHub CLI](https://cli.github.com/) and run `gh auth login` on the PC running
-the bridge. The companion checks for a new release on startup and prints the download link in its console.
+On startup the downloaded app checks GitHub for a newer release (no account needed). When there is one, the map
+shows **Update vX.Y.Z** next to the status, linking to the release page, and the console prints the same link.
+To get an email or notification for every release, use **Watch → Custom → Releases** on this repository's GitHub
+page.
 
 Pass `--auto-update` when starting the companion to download, verify and launch a newer build automatically.
 For example, run `./SnowrunnerMinimapCompanion --auto-update` on Linux or

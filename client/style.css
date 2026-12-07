@@ -39,6 +39,9 @@ button:disabled { opacity:.45; cursor:default; }
 .live .dot { background:#72de9d; } .demo .dot { background:#cea7ff; }
 .down .dot { background:#ff9d82; } .stale .dot { background:var(--accent); }
 #modelabel { color:var(--muted); border-left:1px solid var(--line); padding-left:8px; }
+#update-note { color:var(--accent,#f4e04d); border-left:1px solid var(--line); padding-left:8px; text-decoration:none; }
+#update-note:hover { text-decoration:underline; }
+.overlay #update-note { display:none; }
 .btn { display:grid; place-items:center; min-height:44px; min-width:44px; }
 .btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 .compass { flex:none; width:48px; height:48px; border-radius:50%; background:var(--surface); border:1px solid #989d8b; box-shadow:var(--shadow); }
