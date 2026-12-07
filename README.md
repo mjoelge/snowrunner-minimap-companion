@@ -9,6 +9,11 @@ truck's position **read-only** from the running game, draws the map from your ow
 it on your PC (and, if you allow it, to phones on your home Wi-Fi). Nothing is written to the game, its files or
 its memory.
 
+<p align="center">
+  <img src="docs/screenshots/desktop.jpg" alt="The map in a desktop browser: Black River, live, with the truck at the garage" width="62%">
+  <img src="docs/screenshots/phone.jpg" alt="The same map on a phone" width="22%">
+</p>
+
 What it shows:
 - your truck, trailers and cargo drawn with the game's own map models, moving and turning as you drive
 - the game's fog of war, discovered markers, other vehicles and players in co-op
