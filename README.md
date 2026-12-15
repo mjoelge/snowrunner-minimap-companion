@@ -27,13 +27,19 @@ that port is busy. The console shows the address. Close the console or press Ctr
 Then start SnowRunner and drive: the map follows your truck. The first time you open a map, the app needs a
 little while to prepare it from your game files. Each player in a co-op session runs their own copy.
 
-**Windows:** unzip `SnowrunnerMinimapCompanion-windows.zip` and run `SnowrunnerMinimapCompanion.exe`.
-SmartScreen may warn about an unknown app, because the build isn't signed.
+**Windows:** run `SnowrunnerMinimapCompanion-windows-setup.exe` from the latest release. It installs for your user
+(no administrator rights), adds a Start menu entry and starts the app. Running a newer setup replaces the old
+version completely and removes leftovers; your settings, pairing and downloaded maps are kept. Uninstall from
+Windows Settings → Apps. SmartScreen may warn about an unknown app, because the installer isn't signed. If you prefer
+no installer, `SnowrunnerMinimapCompanion-windows.zip` is a portable copy: unzip it anywhere and run
+`SnowrunnerMinimapCompanion.exe`.
 
-**Linux (Steam with Proton):** unpack `SnowrunnerMinimapCompanion-linux.tar.gz` and run
-`./SnowrunnerMinimapCompanion`. Reading the game's position needs permission to read another of your own
-processes; if the app reports "Telemetry unavailable" (`process_read_denied`), allow it until the next reboot
-with `sudo sysctl kernel.yama.ptrace_scope=0`.
+**Linux (Steam with Proton):** unpack `SnowrunnerMinimapCompanion-linux.tar.gz`, then run `./install.sh` inside the
+folder. It installs for your user, adds an application-menu entry and the command `snowrunner-minimap-companion`,
+and a newer version run the same way replaces the old one completely (`./install.sh --uninstall` removes it).
+You can also run `./SnowrunnerMinimapCompanion` straight from the unpacked folder. Reading the game's position
+needs permission to read another of your own processes; if the app reports "Telemetry unavailable"
+(`process_read_denied`), allow it until the next reboot with `sudo sysctl kernel.yama.ptrace_scope=0`.
 
 **macOS:** not supported yet. The Mac version of the game is a different (native Apple Silicon) build, and
 macOS doesn't allow reading another app's memory.
@@ -48,13 +54,20 @@ the game.
 ## Updates
 On startup the downloaded app checks GitHub for a newer release (no account needed). When there is one, the map
 shows **Update vX.Y.Z** next to the status, linking to the release page, and the console prints the same link.
+
+**Coming from an older version (v0.1.8 or earlier)?** Those versions don't check for updates. Download the Windows
+setup (or the Linux package and `./install.sh`) from the latest release and run it: the old installed version is
+replaced and its leftovers are removed. If you originally unzipped the app into a folder of your own, you can delete
+that old folder afterwards.
+
 To get an email or notification for every release, use **Watch → Custom → Releases** on this repository's GitHub
 page.
 
 Pass `--auto-update` when starting the companion to download, verify and launch a newer build automatically.
 For example, run `./SnowrunnerMinimapCompanion --auto-update` on Linux or
 `.\SnowrunnerMinimapCompanion.exe --auto-update` in Windows PowerShell. Keep using that command on future
-starts. The updater installs into TrailNav's data folder and preserves the previous install and its settings.
+starts. The updater installs into TrailNav's data folder, keeps the previous version as a fallback, removes
+older ones, and preserves your settings.
 Pass `--no-update-check` to skip the check.
 
 For maintainers, push a new version tag such as `v0.1.8` after pushing source changes. GitHub Actions publishes

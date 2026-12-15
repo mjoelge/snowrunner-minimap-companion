@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -60,6 +61,14 @@ def download(url, path):
     return digest.hexdigest()
 
 
+def prune(root, keep=2):
+    """Delete older auto-updated builds, keeping the newest `keep` (the new one and the one before it)."""
+    builds = sorted((d for d in Path(root).iterdir() if d.is_dir() and version(d.name)),
+                    key=lambda d: version(d.name), reverse=True)
+    for old in builds[keep:]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
 def install(tag, asset):
     digest = asset.get("digest")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest or ""):
@@ -95,6 +104,7 @@ def install(tag, asset):
         except OSError:
             if not executable.is_file():
                 raise
+    prune(root)
     return executable
 
 

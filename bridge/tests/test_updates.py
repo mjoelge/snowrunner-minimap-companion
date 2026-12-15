@@ -69,3 +69,10 @@ def test_check_skipped_from_source(monkeypatch):
 def test_download_refuses_other_hosts(tmp_path):
     with pytest.raises(RuntimeError):
         updates.download("https://example.com/evil.zip", tmp_path / "a.zip")
+
+
+def test_prune_keeps_the_two_newest(tmp_path):
+    for name in ("v0.1.2", "v0.1.10", "v0.1.9", "v0.1.8", "notes"):
+        (tmp_path / name).mkdir()
+    updates.prune(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes", "v0.1.10", "v0.1.9"]
