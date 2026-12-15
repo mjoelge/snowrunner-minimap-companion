@@ -220,7 +220,6 @@ def test_tiled_map_round_trip(tmp_path, monkeypatch):
 def test_missing_and_updated_maps_are_downloaded(tmp_path, monkeypatch):
     """A map is fetched when missing, again when a newer one is published, never over the user's own files."""
     import hashlib
-    import subprocess
     import zipfile
     from trailnav.maps import download as dl
 
@@ -231,20 +230,19 @@ def test_missing_and_updated_maps_are_downloaded(tmp_path, monkeypatch):
                                                 "maxZoom": 0, "tag": tag}))
         return b.getvalue()
     release = {"level_tx": tmap("level_tx", 1), "level_other": tmap("level_wrong", 1), "level_bad": tmap("level_bad", 1)}
-    calls = []
+    online = [True]
 
-    def fake_run(cmd, **kw):
-        calls.append(cmd)
-        if cmd[1] == "api":
+    def fake_open(url, timeout):
+        """The release API and the asset downloads, without a network."""
+        if not online[0]:
+            raise OSError("offline")
+        if "/releases/tags/" in url:
             assets = [{"name": k + ".tmap", "digest": "sha256:" + ("0" * 64 if k == "level_bad"
                        else hashlib.sha256(v).hexdigest())} for k, v in release.items()]
-            return subprocess.CompletedProcess(cmd, 0, json.dumps({"assets": assets}), "")
-        name = cmd[cmd.index("--pattern") + 1]
-        with open(os.path.join(cmd[cmd.index("--dir") + 1], name), "wb") as f:
-            f.write(release[name[:-5]])
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-    monkeypatch.setattr(dl.shutil, "which", lambda x: "/usr/bin/gh")
-    monkeypatch.setattr(dl.subprocess, "run", fake_run)
+            return io.BytesIO(json.dumps({"assets": assets}).encode())
+        assert url.startswith("https://github.com/") and "/releases/download/" in url
+        return io.BytesIO(release[url.rsplit("/", 1)[1][:-5]])
+    monkeypatch.setattr(dl, "_open", fake_open)
     dest = str(tmp_path / "sat")
     d = dl.MapDownloader(dest, log=lambda *a: None)
     assert d.wanted("level_tx") and not d.wanted("level_tx") and not d.wanted("../evil")
@@ -262,5 +260,5 @@ def test_missing_and_updated_maps_are_downloaded(tmp_path, monkeypatch):
     assert sat.discover(dest) == {"level_tx": second}
     assert not d2.wanted("level_mine", str(tmp_path / "mine" / "level_mine.tmap"))   # not ours: never replaced
     # no connection: keep what is there
-    monkeypatch.setattr(dl.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "offline"))
+    online[0] = False
     assert dl.MapDownloader(dest, log=lambda *a: None).fetch("level_tx", second) is None and os.path.exists(second)

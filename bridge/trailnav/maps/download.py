@@ -1,9 +1,9 @@
 """Fetch pre-tiled satellite maps (<level>.tmap) from the project's release page, one map when first opened, and
 again when a newer version of it has been published.
 
-The repository is private, so the user's own GitHub CLI login is used (as for update checks). Only the asset
-named after an installed level is requested; its checksum (as published by GitHub) and contents are validated
-before use. Failures keep what is already there and are not retried until the next start.
+The repository is public, so no GitHub account or GitHub CLI is needed. Only the asset named after an installed
+level is requested; its checksum (as published by GitHub) and contents are validated before use. Failures keep what
+is already there and are not retried until the next start.
 """
 from __future__ import annotations
 
@@ -12,28 +12,20 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import sys
 import tempfile
 import threading
+import urllib.request
 
 from .satellite import LEVEL_RE, SatelliteError, TMAP_EXT, TiledPack
 
 REPOSITORY = "mjoelge/snowrunner-minimap-companion"
 TAG = "satellite-maps"
-TIMEOUT_S = 1800
 
 
-def _gh_env() -> dict:
-    env = os.environ.copy()
-    if sys.platform.startswith("linux"):                    # packaged builds: don't pass our libraries to gh
-        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
-        if original is None:
-            env.pop("LD_LIBRARY_PATH", None)
-        else:
-            env["LD_LIBRARY_PATH"] = original
-    env["GH_PROMPT_DISABLED"] = "1"
-    return env
+def _open(url: str, timeout: float):
+    """An open HTTP response (a context manager with .read()). The one place that touches the network."""
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "SnowrunnerMinimapCompanion"}),
+                                  timeout=timeout)
 
 
 def sha256_file(path: str) -> str:
@@ -60,21 +52,20 @@ def sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
-def published_maps(gh: str, repo: str = REPOSITORY, tag: str = TAG) -> dict[str, str | None] | None:
-    """{level: sha256 or None} of the maps on the release, or None if it can't be read."""
+def published_maps(gh=None, repo: str = REPOSITORY, tag: str = TAG) -> dict[str, str | None] | None:
+    """{level: sha256 or None} of the maps on the release, or None if it can't be read. (`gh` is unused: it is
+    still accepted for the maintainer tool, which passes it.)"""
     try:
-        r = subprocess.run([gh, "api", f"repos/{repo}/releases/tags/{tag}"], capture_output=True, text=True,
-                           timeout=60, env=_gh_env())
-        if r.returncode:
-            return None
+        with _open(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", 60) as r:
+            assets = json.load(r).get("assets", [])
         out = {}
-        for asset in json.loads(r.stdout).get("assets", []):
+        for asset in assets:
             stem, ext = os.path.splitext(str(asset.get("name", "")))
             if ext == TMAP_EXT and LEVEL_RE.match(stem):
                 digest = str(asset.get("digest") or "")
                 out[stem] = digest[7:] if re.fullmatch(r"sha256:[0-9a-f]{64}", digest) else None
         return out
-    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError):
         return None
 
 
@@ -100,13 +91,9 @@ class MapDownloader:
 
     def fetch(self, level: str, current: str | None = None) -> str | None:
         """Download the published <level>.tmap if `current` is missing or outdated; returns the new path, or None."""
-        gh = shutil.which("gh")
-        if not gh:
-            self.log("satellite maps: install GitHub CLI and run `gh auth login` to download them")
-            return None
         with self.one_at_a_time:
             if self._index is None:
-                self._index = published_maps(gh, self.repo, self.tag)
+                self._index = published_maps(None, self.repo, self.tag)
             index = self._index
             if index is not None and level not in index:
                 if not current:
@@ -120,12 +107,10 @@ class MapDownloader:
                 name = level + TMAP_EXT
                 with tempfile.TemporaryDirectory(dir=self.dest) as tmp:
                     self.log(f"satellite map {level}: downloading{' a newer version' if current else ''}")
-                    r = subprocess.run([gh, "release", "download", self.tag, "--repo", self.repo, "--pattern", name,
-                                        "--dir", tmp], capture_output=True, text=True, timeout=TIMEOUT_S, env=_gh_env())
                     got = os.path.join(tmp, name)
-                    if r.returncode or not os.path.isfile(got):
-                        self.log(f"satellite map {level}: not available ({(r.stderr or '').strip()[:120]})")
-                        return None
+                    url = f"https://github.com/{self.repo}/releases/download/{self.tag}/{name}"
+                    with _open(url, 120) as r, open(got, "wb") as out:
+                        shutil.copyfileobj(r, out, 1 << 20)
                     if digest and sha256_file(got) != digest:
                         raise SatelliteError("checksum_mismatch")
                     if TiledPack(got).meta.get("levelId") != level:
@@ -136,7 +121,7 @@ class MapDownloader:
                     if digest:
                         sha256_file(final)
                 self._remove_older(level, final)
-            except (OSError, subprocess.SubprocessError, SatelliteError) as e:
+            except (OSError, SatelliteError) as e:
                 self.log(f"satellite map {level}: download failed ({e!r})")
                 return None
         self.log(f"satellite map {level}: downloaded")
