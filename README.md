@@ -91,7 +91,9 @@ single-use, expires after 10 minutes and is exchanged for an HttpOnly session co
 ## Satellite maps
 Satellite maps are pre-tiled files, one per map (`<level id>.tmap`, full-resolution renders), published as assets of
 the `satellite-maps` release. The packaged app downloads a map the first time you open it (no account needed) and shows the relief map drawn from
-your game files until it arrives; after that the map opens instantly. The `satellite` folder in the app's data folder
+your game files until it arrives; after that the map opens instantly. On start, the app also compares your installed
+levels with the release: if any satellite map is missing or outdated, a pop-up lists them with the download size, and
+**Download assets and reload app** fetches them all (with a progress bar) and reloads the app. The `satellite` folder in the app's data folder
 (`~/.local/share/trailnav/satellite`, or `%LOCALAPPDATA%\TrailNav\satellite`) is created by the first download. To
 use maps offline, copy `.tmap` files into it or use `--satellite DIR`. See
 `satellite/README.md` for the formats. After editing or re-rendering maps, `python packaging/maps.py` builds and

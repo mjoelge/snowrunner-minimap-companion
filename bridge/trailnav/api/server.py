@@ -34,7 +34,7 @@ from ..maps.exploration import COVERED, MarkerProgress
 from ..telemetry.session import local_steam_id
 from ..maps import extract
 from ..maps import satellite as sat_mod
-from ..maps.download import MapDownloader
+from ..maps.download import MapDownloader, SatelliteSync
 from .. import update_info
 from ..maps.inventory import find_install, level_names, level_paks, save_dir, strings_text
 from ..maps.pois import CATEGORY_ORDER, name_for, string_table
@@ -115,13 +115,19 @@ class MapService:
     def _download(self, level):
         path = self.downloader.fetch(level, self.satellite.get(level))
         if path:
-            while self.status.get(level, {}).get("state") == "building":     # let the current build finish first
-                time.sleep(1)
-            self.satellite[level] = path
-            self.sat_started.discard(level)                                  # a new file: build it (again)
-            if self._sat_wanted(level):
-                self.sat_started.add(level)
-                self._build_sat(level)
+            self.adopt(level, path)
+
+    def adopt(self, level, path):
+        """A newly downloaded satellite map: used at once if the level is open, else when it is first opened."""
+        self.satellite[level] = path
+        if level not in self.paks or level not in self.status:
+            return
+        while self.status.get(level, {}).get("state") == "building":         # let the current build finish first
+            time.sleep(1)
+        self.sat_started.discard(level)                                      # a new file: build it (again)
+        if self._sat_wanted(level):
+            self.sat_started.add(level)
+            self._build_sat(level)
 
     def _set(self, level, st):
         with self.lock:
@@ -373,6 +379,8 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
     maps = MapService(paks, satellite=satellite, downloader=downloader)
     display = DisplayState(display_path)
     hub = Hub(provider, maps, rate, record)
+    sync = SatelliteSync(downloader, paks, maps.satellite,
+                         on_new=lambda lv, p: threading.Thread(target=maps.adopt, args=(lv, p), daemon=True).start())
     hub.names = names or {}
     hub.display = display
     loop_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
@@ -393,6 +401,7 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
     @asynccontextmanager
     async def lifespan(app):
         provider.start()
+        sync.start_check()                       # are all installed levels' satellite maps here and current?
         task = asyncio.create_task(hub.loop())
         yield
         task.cancel()
@@ -402,6 +411,7 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
     app.state.hub, app.state.pairing, app.state.phone = hub, pairing, phone
     app.state.display = display
     app.state.maps = maps
+    app.state.satellite_sync = sync
 
     def is_loopback(req_client, host: str) -> bool:
         return req_client is not None and req_client.host in ("127.0.0.1", "::1") and \
@@ -704,6 +714,23 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
         """A newer release than this build, found by the launcher's update check (null otherwise)."""
         require(request)
         return {"available": update_info.available}
+
+    @app.get("/api/v1/satellite")
+    async def satellite_status(request: Request):
+        """Installed levels whose satellite map is missing or outdated (checked on start), and download progress."""
+        require(request)
+        st = sync.snapshot()
+        st["names"] = {lv: hub.display_name(lv) or lv for lv in st["missing"] + st["outdated"]}
+        return JSONResponse(st, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/v1/satellite/download")
+    async def satellite_download(request: Request):
+        """Download every missing or outdated satellite map for the installed levels, in the background."""
+        require(request)
+        if sync.snapshot()["state"] == "disabled":
+            raise HTTPException(409, "map downloads are off")
+        sync.start_download()
+        return sync.snapshot()
 
     @app.get("/api/v1/display")
     async def get_display(request: Request, host: int = 0):

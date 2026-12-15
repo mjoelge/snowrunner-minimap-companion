@@ -120,6 +120,13 @@ button.layer-row { width:100%; text-align:left; font-size:calc(14px * var(--ts))
 .seg { display:inline-flex; align-items:center; gap:2px; }
 .seg button { min-width:40px; min-height:44px; padding:4px 8px; font-size:calc(13px * var(--ts)); font-weight:650; border-radius:3px; }
 .seg .on { background:#3f4531; color:var(--accent); }
+#satsheet { inset:0; margin:auto; height:fit-content; }   /* the satellite maps warning sits in the middle */
+.sat-list { margin:0 0 4px; padding-left:18px; color:var(--muted); font-size:calc(13px * var(--ts)); }
+.sat-list li { margin:2px 0; }
+.sat-bar { height:8px; margin:0 0 12px; border:1px solid var(--line); border-radius:4px; overflow:hidden; background:#343931; }
+.sat-bar span { display:block; height:100%; width:0; background:var(--accent); transition:width .3s; }
+.pin-actions .sat-later { color:var(--muted); font-size:calc(14px * var(--ts)); min-height:40px; }
+.overlay #satsheet { display:none; }
 #pair-body img { width:min(220px,85%); height:auto; background:white; display:block; margin:8px auto 16px; }
 #pair-body code { overflow-wrap:anywhere; user-select:all; font-size:calc(13px * var(--ts)); }
 .center-msg { position:fixed; inset:0; display:grid; place-items:center; padding:24px; background:#101710e8; }

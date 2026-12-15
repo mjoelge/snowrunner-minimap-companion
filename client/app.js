@@ -3,7 +3,7 @@
 "use strict";
 
 const API = "/api/v1";
-const TRAIL_MAX_M = 5000;
+const TRAIL_MAX_M = 1000;
 const STALE_MS = 1000, LOST_MS = 5000, INTERP_DELAY_MS = 120, MAX_INTERP_JUMP_M = 30;
 const params = new URLSearchParams(location.search);
 const OVERLAY = params.get("overlay") === "1";
@@ -152,7 +152,47 @@ async function boot() {
   connect();
   requestAnimationFrame(frame);
   if (isLoopback && !OVERLAY) showUpdate();
+  if (!OVERLAY) checkSatellite();
 }
+
+// Satellite maps: the bridge checks the installed levels against the published maps on start. Missing or outdated
+// ones are listed in a pop-up whose button downloads them all, then reloads the app.
+const fmtSize = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB";
+async function checkSatellite(polling) {
+  const st = await api("/satellite").catch(() => null);
+  if (!st) return;
+  const dlg = $("satsheet");
+  if (st.state === "checking") { setTimeout(() => checkSatellite(polling), 1500); return; }
+  if (st.state === "done") { if (polling) location.reload(); else if (dlg.open) dlg.close(); return; }
+  if (!["needed", "downloading", "failed"].includes(st.state) || (!polling && S.satLater)) return;
+  const levels = st.missing.concat(st.outdated), name = (lv) => (st.names && st.names[lv]) || lv;
+  const busy = st.state === "downloading";
+  const n = levels.length, maps = n === 1 ? "1 map" : n + " maps";
+  $("sat-text").textContent = busy
+    ? `Downloading satellite maps… ${fmtSize(st.doneBytes)} of ${fmtSize(st.bytes)}` + (st.current ? ` (${name(st.current)})` : "") + ". The app reloads when it is done."
+    : st.state === "failed"
+      ? `${maps} could not be downloaded (${fmtSize(st.bytes)}). Check the internet connection and try again.`
+      : `${st.missing.length ? st.missing.length + " missing" : ""}${st.missing.length && st.outdated.length ? " and " : ""}${st.outdated.length ? st.outdated.length + " outdated" : ""} satellite ${n === 1 ? "map" : "maps"} for your installed levels (${fmtSize(st.bytes)}). Those levels show the plain relief map until their maps are downloaded.`;
+  const bar = $("sat-progress"), pct = st.bytes ? Math.round(100 * st.doneBytes / st.bytes) : 0;
+  bar.classList.toggle("hidden", !busy); bar.firstElementChild.style.width = pct + "%"; bar.setAttribute("aria-valuenow", String(pct));
+  const list = $("sat-list"); list.innerHTML = "";
+  for (const lv of levels) {
+    const li = document.createElement("li");
+    li.textContent = name(lv) + (st.outdated.includes(lv) ? " (update)" : "");
+    list.appendChild(li);
+  }
+  $("sat-go").disabled = busy; $("sat-go").textContent = busy ? "Downloading…" : st.state === "failed" ? "Try again" : "Download assets and reload app";
+  $("sat-later").textContent = busy ? "Hide" : "Later";
+  if (!dlg.open && !S.satLater) dlg.showModal();
+  if (busy) setTimeout(() => checkSatellite(true), 1000);       // hidden or not: reload once it is done
+}
+$("sat-go").onclick = async () => {
+  $("sat-go").disabled = true; S.satLater = false;
+  try { await api("/satellite/download", { method: "POST" }); } catch (_) { $("sat-go").disabled = false; return; }
+  checkSatellite(true);
+};
+$("sat-later").onclick = () => { S.satLater = true; $("satsheet").close(); };
+$("satsheet").addEventListener("cancel", () => { S.satLater = true; });
 
 // A newer release than this build (the launcher checks GitHub on start); shown on the PC only.
 async function showUpdate() {
@@ -227,7 +267,7 @@ function onState(d) {
   if (!last || Math.hypot(last[0] - p.eastM, last[1] - p.northM) > 2) {
     S.trailM += last ? Math.hypot(last[0] - p.eastM, last[1] - p.northM) : 0;
     S.trail.push([p.eastM, p.northM]);
-    while (S.trail.length > 2 && S.trailM > TRAIL_MAX_M) {                // keep the last 5 km driven
+    while (S.trail.length > 2 && S.trailM > TRAIL_MAX_M) {                // keep the last 1 km driven
       const [a, b] = S.trail; S.trailM -= Math.hypot(a[0] - b[0], a[1] - b[1]); S.trail.shift();
     }
   }
@@ -433,7 +473,7 @@ function drawTiles(level, m, vp) {
 // smoothed. Ground within REVEAL_M of the truck is cleared at once, so the truck never drives into fog while the
 // game's own update is on its way; the new fog then fades in.
 const REVEAL_M = 35, FOG_FADE_MS = 500, DIM_BLACK = 0.52;
-S.fog = { level: null, want: null, cur: null, prev: null, at: 0, reveals: [], loading: false };
+S.fog = { level: null, want: null, cur: null, prev: null, blend: null, at: 0, reveals: [], loading: false };
 function fogLayers(img, geo) {                        // -> {black, gray, geo} canvases at grid resolution
   const [w, h] = geo.size, mk = () => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
   const src = mk(), sg = src.getContext("2d"); sg.drawImage(img, 0, 0, w, h);
@@ -461,7 +501,9 @@ function ensureFog(d) {
     if (F.level !== level) return;
     const layers = fogLayers(img, f); layers.rev = f.revision;
     for (const r of F.reveals) punchHole(layers, r[0], r[1]);      // keep what the truck already revealed
-    F.prev = F.cur; F.cur = layers; F.at = performance.now();
+    // fade from what is on screen now (mid-fade: the blend so far), so a quick update never jumps or flickers
+    const now = performance.now(), shown = fogShown(now);
+    F.prev = shown && sameGrid(shown, layers) ? copyLayers(shown) : null; F.cur = layers; F.at = now;
   };
   img.onerror = () => { F.loading = false; };
   img.src = `${API}/maps/${level}/fog?rev=${encodeURIComponent(f.revision)}`;
@@ -487,6 +529,45 @@ function revealAround(d, e, n) {
   if (last && Math.hypot(last[0] - e, last[1] - n) < 4) return;
   F.reveals.push([e, n]); if (F.reveals.length > 600) F.reveals.shift();
   punchHole(F.cur, e, n);
+  if (F.prev) punchHole(F.prev, e, n);
+}
+// A cross-fade adds the two fogs weighted (1-t) and t ("lighter" sums premultiplied pixels), so a pixel that is the
+// same in both never changes. Drawing the old fog over the new one instead stacks their transparency: everything
+// semi-transparent darkens at each update and then lightens again, which pulses while driving.
+const sameGrid = (a, b) => a.black.width === b.black.width && a.black.height === b.black.height &&
+  a.geo.originPx[0] === b.geo.originPx[0] && a.geo.originPx[1] === b.geo.originPx[1] &&
+  a.geo.cellPx[0] === b.geo.cellPx[0] && a.geo.cellPx[1] === b.geo.cellPx[1];
+function copyLayers(l, into) {
+  const out = into || { geo: l.geo };
+  for (const k of ["black", "gray"]) {
+    let c = out[k];
+    if (!c || c.width !== l[k].width || c.height !== l[k].height) {
+      c = out[k] = document.createElement("canvas"); c.width = l[k].width; c.height = l[k].height;
+    }
+    const g = c.getContext("2d"); g.globalCompositeOperation = "copy"; g.globalAlpha = 1; g.drawImage(l[k], 0, 0);
+  }
+  out.geo = l.geo;
+  return out;
+}
+function fogShown(now) {                               // the fog as it is drawn now: current, or the blend mid-fade
+  const F = S.fog;
+  if (!F.cur) return null;
+  const t = F.prev ? Math.min(1, (now - F.at) / FOG_FADE_MS) : 1;
+  if (t >= 1) { F.prev = null; return F.cur; }
+  const B = F.blend = F.blend || {};
+  for (const k of ["black", "gray"]) {
+    let c = B[k];
+    if (!c || c.width !== F.cur[k].width || c.height !== F.cur[k].height) {
+      c = B[k] = document.createElement("canvas"); c.width = F.cur[k].width; c.height = F.cur[k].height;
+    }
+    const g = c.getContext("2d");
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1; g.clearRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = "lighter";
+    g.globalAlpha = 1 - t; g.drawImage(F.prev[k], 0, 0);
+    g.globalAlpha = t; g.drawImage(F.cur[k], 0, 0);
+  }
+  B.geo = F.cur.geo;
+  return B;
 }
 function drawFog(level, m, vp) {
   const d = S.latest;
@@ -498,15 +579,10 @@ function drawFog(level, m, vp) {
   if (!layers || d.fog.revision === "covered") {                    // nothing known to be explored yet
     ctx.fillStyle = "#000"; ctx.fillRect(0, 0, m.widthPx, m.heightPx); ctx.restore(); return;
   }
-  const t = F.prev ? Math.min(1, (performance.now() - F.at) / FOG_FADE_MS) : 1;
-  const draw = (l, alpha) => {
-    const g = l.geo, w = g.size[0] * g.cellPx[0], h = g.size[1] * g.cellPx[1], [x, y] = g.originPx;
-    ctx.globalAlpha = alpha; ctx.globalCompositeOperation = "saturation"; ctx.drawImage(l.gray, x, y, w, h);
-    ctx.globalCompositeOperation = "source-over"; ctx.drawImage(l.black, x, y, w, h);
-    return [x, y, w, h];
-  };
-  const [x, y, w, h] = draw(layers, 1);
-  if (t < 1) draw(F.prev, 1 - t);                                  // the old fog fades away over the new one
+  const l = fogShown(performance.now()) || layers;                 // mid-fade: old and new fog cross-faded
+  const g = l.geo, w = g.size[0] * g.cellPx[0], h = g.size[1] * g.cellPx[1], [x, y] = g.originPx;
+  ctx.globalCompositeOperation = "saturation"; ctx.drawImage(l.gray, x, y, w, h);
+  ctx.globalCompositeOperation = "source-over"; ctx.drawImage(l.black, x, y, w, h);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#000";
   const o = 3 / vp.s;                                              // overlap both edges: no hairline seams
   ctx.beginPath(); ctx.rect(-o, -o, m.widthPx + 2 * o, m.heightPx + 2 * o); ctx.rect(x + o, y + o, w - 2 * o, h - 2 * o); ctx.fill("evenodd");   // outside the grid

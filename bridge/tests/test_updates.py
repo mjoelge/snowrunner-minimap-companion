@@ -76,3 +76,12 @@ def test_prune_keeps_the_two_newest(tmp_path):
         (tmp_path / name).mkdir()
     updates.prune(tmp_path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["notes", "v0.1.10", "v0.1.9"]
+
+
+def test_satellite_endpoint_without_downloads(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
+    app = create_app(MockProvider(level="mock_level"), {}, 8765, lan=False)
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        assert c.get("/api/v1/satellite", headers=LOCAL).json()["state"] == "disabled"
+        r = c.post("/api/v1/satellite/download", headers={**LOCAL, "origin": "http://127.0.0.1:8765"})
+        assert r.status_code == 409

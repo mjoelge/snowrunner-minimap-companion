@@ -95,6 +95,8 @@ def main(argv=None):
     s.add_argument("--lan", action="store_true", help="start with phone access already on (otherwise switch it on under Pair phone)")
     s.add_argument("--rate", type=float, default=10)
     s.add_argument("--record", help="append live samples to this JSONL trace")
+    s.add_argument("--map-downloads", action="store_true", default=None,
+                   help="fetch satellite maps from the release (on by default in the packaged app)")
     s.add_argument("--satellite", metavar="DIR",
                    help="satellite map pack folder (see satellite/README.md; default: the bundled pack); "
                         "used instead of the generated relief maps where they check out (env: TRAILNAV_SATELLITE)")

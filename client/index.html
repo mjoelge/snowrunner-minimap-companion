@@ -93,6 +93,16 @@
 
 
 
+<dialog id="satsheet" class="sheet" aria-labelledby="satsheet-title">
+  <div class="sheet-head"><h2 class="brush" id="satsheet-title">Satellite maps</h2></div>
+  <div class="sheet-scroll">
+    <p id="sat-text" class="warn"></p>
+    <div id="sat-progress" class="sat-bar hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+    <ul id="sat-list" class="sat-list"></ul>
+  </div>
+  <div class="pin-actions"><button id="sat-go" class="btn">Download assets and reload app</button><button id="sat-later" class="btn sat-later">Later</button></div>
+</dialog>
+
 <div id="overlay-msg" class="center-msg hidden"></div>
 <script src="/static/app.js"></script>
 </body>

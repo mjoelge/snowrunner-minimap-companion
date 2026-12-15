@@ -262,3 +262,66 @@ def test_missing_and_updated_maps_are_downloaded(tmp_path, monkeypatch):
     # no connection: keep what is there
     online[0] = False
     assert dl.MapDownloader(dest, log=lambda *a: None).fetch("level_tx", second) is None and os.path.exists(second)
+
+
+def test_start_up_check_and_one_click_download(tmp_path, monkeypatch):
+    """The start-up check lists the installed levels whose map is missing or outdated; one download fetches them all."""
+    import hashlib
+    import time
+    import zipfile
+    from trailnav.maps import download as dl
+
+    def tmap(level, tag):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("meta.json", json.dumps({"format": 1, "levelId": level, "widthPx": 256, "tilePx": 256,
+                                                "maxZoom": 0, "tag": tag}))
+        return b.getvalue()
+    release = {"level_aa": tmap("level_aa", 1), "level_bb": tmap("level_bb", 1), "level_cc": tmap("level_cc", 1),
+               "level_notinstalled": tmap("level_notinstalled", 1)}
+    online = [True]
+
+    def fake_open(url, timeout):
+        if not online[0]:
+            raise OSError("offline")
+        if "/releases/tags/" in url:
+            assets = [{"name": k + ".tmap", "size": len(v), "digest": "sha256:" + hashlib.sha256(v).hexdigest()}
+                      for k, v in release.items()]
+            return io.BytesIO(json.dumps({"assets": assets}).encode())
+        return io.BytesIO(release[url.rsplit("/", 1)[1][:-5]])
+    monkeypatch.setattr(dl, "_open", fake_open)
+
+    def wait(sync, *states):
+        for _ in range(200):
+            if sync.snapshot()["state"] in states and not sync.busy:
+                return sync.snapshot()
+            time.sleep(0.02)
+        raise AssertionError(sync.snapshot())
+
+    dest = str(tmp_path / "sat")
+    d = dl.MapDownloader(dest, log=lambda *a: None)
+    old_a = d.fetch("level_aa")                                  # level_a downloaded earlier...
+    release["level_aa"] = tmap("level_aa", 2)                     # ...and since republished
+    mine = tmp_path / "mine" / "level_cc.tmap"                   # the user's own level_c map: left alone
+    mine.parent.mkdir()
+    mine.write_bytes(b"own")
+    have = {"level_aa": old_a, "level_cc": str(mine)}
+    adopted = []
+    installed = ["level_aa", "level_bb", "level_cc", "level_unpublished"]
+    sync = dl.SatelliteSync(dl.MapDownloader(dest, log=lambda *a: None), installed, have,
+                            on_new=lambda lv, p: adopted.append(lv), log=lambda *a: None)
+    assert sync.start_check()
+    st = wait(sync, "needed")
+    assert st["missing"] == ["level_bb"] and st["outdated"] == ["level_aa"]
+    assert st["bytes"] == len(release["level_aa"]) + len(release["level_bb"])
+    assert sync.start_download()
+    st = wait(sync, "done")
+    assert st["doneBytes"] == st["bytes"] and sorted(adopted) == ["level_aa", "level_bb"]
+    assert sat.discover(dest) == {"level_aa": have["level_aa"], "level_bb": have["level_bb"]}
+    assert have["level_aa"] != old_a and not os.path.exists(old_a) and have["level_cc"] == str(mine)
+    sync.start_check()
+    assert wait(sync, "ok")["missing"] == []
+    online[0] = False
+    sync.start_check()
+    assert wait(sync, "offline")
+    assert dl.SatelliteSync(None, installed, {}).snapshot()["state"] == "disabled"
