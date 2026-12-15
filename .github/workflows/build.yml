@@ -88,7 +88,7 @@ jobs:
           $setup = (Resolve-Path SnowrunnerMinimapCompanion-windows-setup.exe).Path
           $dir = Join-Path $env:RUNNER_TEMP "installed app"
           $left = Join-Path $env:LOCALAPPDATA "TrailNav\updates\v0.0.1"
-          $silent = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir"
+          $silent = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$dir`""   # quoted: the path has a space
           # an old version: a stale library file, plus a build left behind by --auto-update
           New-Item -ItemType Directory -Force "$dir\_internal", $left | Out-Null
           Set-Content "$dir\_internal\stale.txt" "old"
