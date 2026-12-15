@@ -41,7 +41,8 @@ button:disabled { opacity:.45; cursor:default; }
 #modelabel { color:var(--muted); border-left:1px solid var(--line); padding-left:8px; }
 #update-note { color:var(--accent,#f4e04d); border-left:1px solid var(--line); padding-left:8px; text-decoration:none; }
 #update-note:hover { text-decoration:underline; }
-.overlay #update-note { display:none; }
+.overlay #update-note, .overlay #app-version { display:none; }
+#app-version { color:var(--muted); opacity:.7; font-weight:500; text-transform:none; border-left:1px solid var(--line); padding-left:8px; }
 .btn { display:grid; place-items:center; min-height:44px; min-width:44px; }
 .btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 .compass { flex:none; width:48px; height:48px; border-radius:50%; background:var(--surface); border:1px solid #989d8b; box-shadow:var(--shadow); }

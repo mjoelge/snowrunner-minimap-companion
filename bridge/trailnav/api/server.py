@@ -502,7 +502,11 @@ def create_app(provider: TelemetryProvider, paks: dict[str, str], port: int, lan
     # ---------------------------------------------------------------- health / pairing
     @app.get("/api/v1/health")
     async def health(request: Request):
-        return {"ok": True, "paired": authorized(request), "schemaVersion": SCHEMA}
+        ok = authorized(request)
+        out = {"ok": True, "paired": ok, "schemaVersion": SCHEMA}
+        if ok:
+            out["version"] = update_info.app_version()
+        return out
 
     @app.post("/api/v1/pair")
     async def pair(body: PairIn, request: Request):

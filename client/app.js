@@ -148,6 +148,10 @@ async function boot() {
   if (!h) { showMsg("Cannot reach TrailNav", "Is the bridge running on the PC?"); setTimeout(boot, 3000); return; }
   if (!h.paired) { showMsg("Not paired", "On the PC, open TrailNav and select Pair phone to show a pairing QR code, then scan it with this phone."); return; }
   hideMsg();
+  if (h.version && /^(v?[\d.]+|dev)$/.test(h.version)) {
+    $("app-version").textContent = /^\d/.test(h.version) ? "v" + h.version : h.version;
+    $("app-version").classList.remove("hidden");
+  }
   if (isLoopback && !OVERLAY) $("btn-phone").classList.remove("hidden");
   connect();
   requestAnimationFrame(frame);

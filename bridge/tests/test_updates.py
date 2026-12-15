@@ -85,3 +85,18 @@ def test_satellite_endpoint_without_downloads(tmp_path, monkeypatch):
         assert c.get("/api/v1/satellite", headers=LOCAL).json()["state"] == "disabled"
         r = c.post("/api/v1/satellite/download", headers={**LOCAL, "origin": "http://127.0.0.1:8765"})
         assert r.status_code == 409
+
+
+def test_version_shown_to_the_app(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILNAV_HOME", str(tmp_path))
+    assert update_info.app_version() == "dev"                       # from source
+    (tmp_path / "release-version.txt").write_text("v0.1.10")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert update_info.app_version() == "v0.1.10"
+    (tmp_path / "release-version.txt").write_text("development")    # a manual (untagged) CI build
+    assert update_info.app_version() == "dev"
+    monkeypatch.setattr(sys, "frozen", False)
+    app = create_app(MockProvider(level="mock_level"), {}, 8765, lan=False)
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        assert c.get("/api/v1/health", headers=LOCAL).json()["version"] == "dev"
