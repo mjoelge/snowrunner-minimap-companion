@@ -9,6 +9,7 @@ dependencies = [
   "numpy>=2.0",
   "pillow>=10.0",
   "segno>=1.6",
+  "certifi>=2024.2",
 ]
 
 [project.optional-dependencies]

@@ -13,8 +13,8 @@ import os
 import re
 import tempfile
 import threading
-import urllib.request
 
+from .. import net
 from .satellite import LEVEL_RE, SatelliteError, TMAP_EXT, TiledPack
 
 REPOSITORY = "mjoelge/snowrunner-minimap-companion"
@@ -23,8 +23,7 @@ TAG = "satellite-maps"
 
 def _open(url: str, timeout: float):
     """An open HTTP response (a context manager with .read()). The one place that touches the network."""
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "SnowrunnerMinimapCompanion"}),
-                                  timeout=timeout)
+    return net.urlopen(url, timeout, {"User-Agent": "SnowrunnerMinimapCompanion"})
 
 
 def sha256_file(path: str) -> str:

@@ -8,11 +8,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 import zipfile
 from pathlib import Path
 
-from trailnav import update_info
+from trailnav import net, update_info
 from trailnav.config import data_dir
 
 APP = "SnowrunnerMinimapCompanion"
@@ -41,10 +40,8 @@ def child_env():
 
 def fetch_latest():
     """The newest release as GitHub's API describes it (unauthenticated: the repository is public)."""
-    request = urllib.request.Request(
-        f"https://api.github.com/repos/{REPOSITORY}/releases/latest",
-        headers={"Accept": "application/vnd.github+json", "User-Agent": APP})
-    with urllib.request.urlopen(request, timeout=15) as response:
+    with net.urlopen(f"https://api.github.com/repos/{REPOSITORY}/releases/latest", 15,
+                     {"Accept": "application/vnd.github+json", "User-Agent": APP}) as response:
         return json.load(response)
 
 
@@ -53,8 +50,7 @@ def download(url, path):
     if not url.startswith(f"https://github.com/{REPOSITORY}/releases/download/"):
         raise RuntimeError("Unexpected download address for the release.")
     digest = hashlib.sha256()
-    request = urllib.request.Request(url, headers={"User-Agent": APP})
-    with urllib.request.urlopen(request, timeout=60) as response, open(path, "wb") as out:
+    with net.urlopen(url, 60, {"User-Agent": APP}) as response, open(path, "wb") as out:
         for chunk in iter(lambda: response.read(1 << 20), b""):
             digest.update(chunk)
             out.write(chunk)

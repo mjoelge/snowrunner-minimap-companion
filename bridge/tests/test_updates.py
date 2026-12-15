@@ -100,3 +100,13 @@ def test_version_shown_to_the_app(tmp_path, monkeypatch):
     app = create_app(MockProvider(level="mock_level"), {}, 8765, lan=False)
     with TestClient(app, client=("127.0.0.1", 5000)) as c:
         assert c.get("/api/v1/health", headers=LOCAL).json()["version"] == "dev"
+
+
+def test_https_trusts_the_bundled_ca_list(monkeypatch):
+    """Without the system's CA certificates (the packaged Linux app on non-Ubuntu systems), certifi's still count."""
+    import ssl
+    from trailnav import net
+    monkeypatch.setattr(ssl.SSLContext, "load_default_certs", lambda self, purpose=None: None)
+    monkeypatch.setattr(net, "_context", None)
+    assert net.ssl_context().cert_store_stats()["x509_ca"] > 50
+    monkeypatch.setattr(net, "_context", None)
